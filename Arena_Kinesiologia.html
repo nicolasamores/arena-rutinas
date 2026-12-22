@@ -455,6 +455,20 @@ nav { display: flex; flex-direction: column; gap: 3px; }
  cursor:pointer; font-family:'DM Sans'; flex-shrink:0; transition:background 0.12s;
 }
 .picker-add-btn:hover { background:#0d4424; }
+/* Acciones del selector: previsualizar el video sin agregar el ejercicio */
+.picker-ex-row > div:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+.picker-ex-actions {
+ display:flex; align-items:center; gap:8px; margin-left:auto; flex-shrink:0;
+}
+.picker-ex-actions .picker-add-btn { margin-left:0; }
+.picker-yt-btn {
+ display:inline-flex; align-items:center; justify-content:center;
+ width:34px; height:30px; border:1px solid #f0d6d6; border-radius:6px;
+ background:#fff; cursor:pointer; flex-shrink:0; text-decoration:none;
+}
+.picker-yt-btn:hover { background:#fff0f0; border-color:#f4b0b0; }
+.picker-yt-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.picker-yt-btn svg { display:block; width:22px; height:16px; }
 .picker-group-label {
  font-size:11px; font-weight:700; letter-spacing:0.07em; text-transform:uppercase;
  color:var(--muted); padding:10px 0 5px; border-top:1px solid var(--border); margin-top:6px;
@@ -2038,14 +2052,25 @@ async function savePatient() {
  }
 }
 
+// Eliminar desde Pacientes SIEMPRE es un borrado lógico; conserva episodios y rutinas.
 async function deletePatient(id) {
- if (!confirm('¿Mover este paciente a la papelera?')) return;
- const { error } = await sb.from('patients').update({ deleted_at: new Date().toISOString() }).eq('id', id);
- if (error) { toast('⚠️ No se pudo eliminar: '+error.message, 5000); return; }
- patients = patients.filter(p => p.id !== id);
- closeModal('patient-detail');
- renderPatients();
- toast('Paciente movido a la papelera');
+ if (!Number.isInteger(id) || id <= 0) { toast('⚠️ El paciente todavía no está guardado en la nube.', 5000); return; }
+ if (!confirm('¿Mover este paciente a la papelera? Podrás restaurarlo después.')) return;
+ try {
+   const { data, error } = await sb.from('patients').update({ deleted_at: new Date().toISOString() }).eq('id', id).is('deleted_at', null).select('id,deleted_at').maybeSingle();
+   if (error || !data || data.id !== id || !data.deleted_at) {
+     toast('⚠️ No se pudo confirmar el envío a la papelera: '+(error?.message || 'registro no actualizado'), 5000);
+     return;
+   }
+   patients = patients.filter(p => p.id !== id);
+   pinnedPatients.delete(id);
+   closeModal('patient-detail');
+   renderPatients();
+   renderPinnedPanel();
+   toast('Paciente movido a la papelera ✓');
+ } catch (err) {
+   toast('⚠️ No se pudo confirmar el envío a la papelera: '+err.message, 5000);
+ }
 }
 
 async function abrirPapelera() {
@@ -2069,8 +2094,8 @@ async function abrirPapelera() {
 }
 
 async function restaurarPaciente(id) {
- const { error } = await sb.from('patients').update({ deleted_at: null }).eq('id', id);
- if (error) { toast('⚠️ No se pudo restaurar: '+error.message, 5000); return; }
+ const { data, error } = await sb.from('patients').update({ deleted_at: null }).eq('id', id).not('deleted_at', 'is', null).select('id,deleted_at').maybeSingle();
+ if (error || !data || data.id !== id || data.deleted_at !== null) { toast('⚠️ No se pudo confirmar la restauración: '+(error?.message || 'registro no actualizado'), 5000); return; }
  toast('Paciente restaurado ✓');
  closeModal('papelera');
  await dbLoad();
@@ -2079,8 +2104,9 @@ async function restaurarPaciente(id) {
 
 async function eliminarPacienteDefinitivo(id) {
  if (!confirm('¿Eliminar este paciente para siempre? Se borran también sus episodios, rutinas, informes y adjuntos. Esta acción no se puede deshacer.')) return;
- const { error } = await sb.from('patients').delete().eq('id', id);
- if (error) { toast('⚠️ No se pudo eliminar: '+error.message, 5000); return; }
+ const { data, error } = await sb.from('patients').delete().eq('id', id).not('deleted_at', 'is', null).select('id').maybeSingle();
+ if (error || !data || data.id !== id) { toast('⚠️ No se pudo confirmar la eliminación definitiva: '+(error?.message || 'registro no eliminado'), 5000); return; }
+ routines = routines.filter(r => r.patient_id !== id);
  toast('Paciente eliminado definitivamente');
  abrirPapelera();
 }
@@ -4809,6 +4835,27 @@ function openExPicker() {
  openModal('ex-picker');
 }
 
+// Abrir el video cargado en YouTube en otra pestaña, sin alterar la rutina.
+function pickerVideoURL(value) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  try {
+    const raw = value.trim();
+    const url = new URL(raw.startsWith('http://') || raw.startsWith('https://') ? raw : 'https://' + raw);
+    const host = url.hostname.toLowerCase();
+    if (!['youtube.com','www.youtube.com','m.youtube.com','youtu.be','www.youtu.be','youtube-nocookie.com','www.youtube-nocookie.com'].includes(host)) return '';
+    if (url.username || url.password || url.port) return '';
+    url.protocol = 'https:';
+    if (url.pathname.startsWith('/embed/')) {
+      const id = url.pathname.split('/')[2];
+      if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return '';
+      url.hostname = 'www.youtube.com';
+      url.pathname = '/watch';
+      url.searchParams.set('v', id);
+    }
+    return url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  } catch (_) { return ''; }
+}
+
 function renderPicker() {
   const q = normalizeStr(document.getElementById('picker-search').value);
   const rfEl = document.getElementById('picker-region-filter');
@@ -4860,14 +4907,18 @@ function renderPicker() {
         if (pickerTarget === 'edit-routine') return editRoutineExercises.some(ex => ex.name === exerciseBank.find(eb => eb.id === e.id)?.nombre);
         return re.exId === e.id;
       });
+      const videoURL = pickerVideoURL(e.yt);
       return `<div class="picker-ex-row">
         <div>
           <div class="picker-ex-name">${e.nombre}</div>
           <div class="picker-ex-meta">${[e.tipo, ...exerciseRegions(e)].filter(Boolean).join(' · ')}</div>
         </div>
-        ${added
-          ? `<span style="margin-left:auto;font-size:11px;color:var(--accent);font-weight:600">✓ Agregado</span>`
-          : `<button class="picker-add-btn" onclick="addExFromPicker(${e.id})">+ Agregar</button>`}
+        <div class="picker-ex-actions">
+          ${videoURL ? `<a class="picker-yt-btn" href="${videoURL}" target="_blank" rel="noopener noreferrer" title="Ver video en YouTube (nueva pestaña)" aria-label="Ver video en YouTube (nueva pestaña)" onclick="event.stopPropagation()"><svg viewBox="0 0 24 17" aria-hidden="true" focusable="false"><rect width="24" height="17" rx="4" fill="#FF0000"/><path d="M10 4.5 17 8.5 10 12.5Z" fill="#fff"/></svg></a>` : ''}
+          ${added
+            ? `<span style="font-size:11px;color:var(--accent);font-weight:600;white-space:nowrap">✓ Agregado</span>`
+            : `<button class="picker-add-btn" onclick="addExFromPicker(${e.id})">+ Agregar</button>`}
+        </div>
       </div>`;
     }).join('')}`).join('');
 }
@@ -6421,11 +6472,19 @@ async function forceSync() {
 
   // 3. PULL: traer lo nuevo de Supabase sin borrar lo local
   if (btn) btn.innerHTML = 'Actualizando...';
-  const [ptsRes, epsRes, prsRes] = await Promise.all([
+  const [ptsRes, epsRes, prsRes, trashRes] = await Promise.all([
     sb.from('patients').select('*').is('deleted_at', null).order('apellido'),
     sb.from('episodes').select('*').order('id'),
     sb.from('patient_routines').select('*').order('id'),
+    sb.from('patients').select('id').not('deleted_at', 'is', null),
   ]);
+
+  if (trashRes.data) {
+    // No volver a mostrar pacientes enviados a la papelera desde otro dispositivo.
+    const trashIds = new Set(trashRes.data.map(p => p.id));
+    patients = patients.filter(p => !trashIds.has(p.id));
+    trashIds.forEach(id => pinnedPatients.delete(id));
+  }
 
   if (ptsRes.data) {
     // Merge: agregar pacientes que no están en local
@@ -6473,7 +6532,8 @@ async function forceSync() {
   }
   if (headerBtn) headerBtn.disabled = false;
   if (headerIcon) headerIcon.classList.remove('icon-spin');
-  toast(`Sincronización completa ✓${savedCount ? ` · ${savedCount} elemento${savedCount>1?'s':''} guardado${savedCount>1?'s':''}` : ''}`);
+  if (trashRes.error) toast('⚠️ No se pudo sincronizar la papelera: '+trashRes.error.message, 5000);
+  else toast(`Sincronización completa ✓${savedCount ? ` · ${savedCount} elemento${savedCount>1?'s':''} guardado${savedCount>1?'s':''}` : ''}`);
 }
 
 async function doLogin() {
@@ -6542,10 +6602,6 @@ async function dbSavePatient(p) {
       console.error('Insert patient error:', error);
     }
   }
-}
-
-async function dbDeletePatient(id) {
-  await sb.from('patients').delete().eq('id', id);
 }
 
 async function dbSaveRoutine(routine, patientId) {
@@ -6692,12 +6748,7 @@ window.savePatient = async function() {
   if (pendingInformeReopen) { pendingInformeReopen=false; setTimeout(()=>openNuevoInforme(),100); }
 };
 
-window.deletePatient = async function(id) {
-  if (!confirm('¿Eliminar este paciente?')) return;
-  await dbDeletePatient(id);
-  patients = patients.filter(p=>p.id!==id);
-  closeModal('patient-detail'); renderPatients(); toast('Paciente eliminado');
-};
+// deletePatient se conserva definido en la sección Papelera (borrado lógico).
 
 window.unassignRoutine = async function(pid, rid) {
   const _p = patients.find(p=>p.id===pid);
