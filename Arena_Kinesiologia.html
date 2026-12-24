@@ -1350,6 +1350,14 @@ html { touch-action: pan-x pan-y; }
  </form>
 </dialog>
 
+<dialog id="episode-trash" class="modal" style="width:min(500px,calc(100% - 32px))">
+ <h2 class="modal-title">Papelera de episodios</h2>
+ <div id="episode-trash-list" aria-live="polite"></div>
+ <div class="modal-footer">
+  <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">Cerrar</button>
+ </div>
+</dialog>
+
 <!-- KINESIÓLOGO SELECTOR -->
 <div class="overlay" id="modal-kine-select" style="z-index:300">
   <div class="modal" style="width:400px">
@@ -1995,6 +2003,7 @@ document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' añ
         <svg width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Nuevo episodio
       </button>
     </div>
+    ${p.hasDeletedEpisodes ? `<div style="margin-bottom:10px"><button class="btn btn-ghost btn-xs" onclick="openEpisodeTrash(${p.id})">Papelera de episodios</button></div>` : ''}
     ${archived.length ? `<details style="margin-bottom:12px">
       <summary style="cursor:pointer">Episodios archivados (${archived.length})</summary>
       ${archived.map(({ episode, index }) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0">
@@ -2328,6 +2337,56 @@ function removeDeletedEpisodes(deletedIds) {
     !deletedIds.has(routine.episode_id) &&
     (!detachedRoutineIds.has(routine.id) || retainedRoutineIds.has(routine.id))
   ));
+}
+
+async function openEpisodeTrash(patientId) {
+  const dialog = document.getElementById('episode-trash');
+  const list = document.getElementById('episode-trash-list');
+  list.textContent = 'Cargando episodios…';
+  dialog.showModal();
+  try {
+    const { data, error } = await sb.from('episodes')
+      .select('id,label,deleted_at').eq('patient_id', patientId)
+      .not('deleted_at', 'is', null).order('deleted_at', { ascending: false });
+    if (error) throw error;
+    list.innerHTML = data.length ? data.map(ep => `
+      <div class="routine-card" style="flex-wrap:wrap;gap:8px;cursor:default">
+        <div class="r-info"><strong>${escHtml(ep.label || 'Episodio')}</strong>
+          <div class="r-detail">Eliminado el ${new Date(ep.deleted_at).toLocaleDateString('es-AR')}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="restoreEpisodeFromTrash(${patientId},${ep.id},this)">Restaurar</button>
+      </div>`).join('') : '<p>No hay episodios en la papelera.</p>';
+  } catch (error) {
+    list.textContent = 'No se pudo abrir la papelera: ' + error.message;
+  }
+}
+
+async function restoreEpisodeFromTrash(patientId, episodeId, button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const { data, error } = await sb.from('episodes').update({ deleted_at: null, activo: true })
+      .eq('id', episodeId).eq('patient_id', patientId).not('deleted_at', 'is', null)
+      .select('id').maybeSingle();
+    if (error || !data) throw new Error(error?.message || 'Supabase no confirmó la restauración');
+  } catch (error) {
+    button.disabled = false;
+    toast('No se pudo restaurar el episodio: ' + error.message);
+    return;
+  }
+
+  document.getElementById('episode-trash').close();
+  try {
+    await refreshClinicalData();
+    const patient = patients.find(p => p.id === patientId);
+    const index = patient?.episodios.findIndex(ep => ep.id === episodeId) ?? -1;
+    renderPatients();
+    renderPinnedPanel();
+    if (index >= 0) openDetail(patientId, index);
+    toast('Episodio restaurado');
+  } catch (error) {
+    toast('Episodio restaurado. No se pudo actualizar la ficha: ' + error.message, 5000);
+  }
 }
 
 function editPatient(id) {
@@ -2923,28 +2982,12 @@ function openAssign(routineId) {
 }
 
 async function confirmAssign() {
- const pid = parseInt(document.getElementById('assign-p-sel').value);
- const p = patients.find(pp => pp.id === pid);
- const source = routines.find(r => r.id === assignRoutineId && r.custom) || routines.find(r => r.id === assignRoutineId);
- if (!p || !source) return;
- const cloned = {
-   ...JSON.parse(JSON.stringify(source)),
-   id: null,
-   custom: true,
-   kine: null,
-   _fromPreset: source.id,
- };
- routines.push(cloned);
- migratePatientEpisodes(p);
- const _epIdx = (typeof currentEpisodeIdx === 'number' && p.episodios[currentEpisodeIdx]) ? currentEpisodeIdx : p.episodios.length - 1;
- await dbSaveRoutine(cloned, pid);
- p.episodios[_epIdx].routines.push(cloned.id);
- if (!p.episodios[_epIdx].routineKine) p.episodios[_epIdx].routineKine = {};
- p.episodios[_epIdx].routineKine[cloned.id] = null;
- closeModal('assign');
- selectRoutine(cloned.id);
- renderPatients();
- toast('Rutina asignada ✓');
+  const patientId = parseInt(document.getElementById('assign-p-sel').value, 10);
+  const patient = patients.find(p => p.id === patientId);
+  if (!patient) return;
+  const { ep } = getActiveEpisodio(patient);
+  if (!ep) { toast('Creá o reactivá un episodio para asignar la rutina'); return; }
+  await assignRoutineToEpisode(patientId, assignRoutineId, ep, null, true);
 }
 
 // ========== DIAGNOSES ==========
@@ -5524,7 +5567,12 @@ function focusAssignSearch() {
 }
 
 function confirmAssignToPatient(patientId) {
-  pendingKineAction = { type: 'bank-assign', patientId, rid: parseInt(document.getElementById('assign-r-sel').value) };
+  const patient = patients.find(p => p.id === patientId);
+  if (!patient) return;
+  const { ep } = getActiveEpisodio(patient);
+  if (!ep) { toast('Seleccioná un episodio activo'); return; }
+  pendingKineAction = { type: 'bank-assign', patientId, targetEpisode: ep,
+    rid: parseInt(document.getElementById('assign-r-sel').value, 10) };
   _doConfirmBankAssign();
 }
 function _doConfirmBankAssign() {
@@ -6980,104 +7028,104 @@ async function descargarBackup() {
   }
 }
 
+async function readClinicalRows(table) {
+  const rows = [];
+  const pageSize = 500;
+  let lastId = null;
+  for (;;) {
+    let query = sb.from(table).select('*').order('id').limit(pageSize);
+    if (table === 'patients') query = query.is('deleted_at', null);
+    if (lastId !== null) query = query.gt('id', lastId);
+    const { data, error } = await query;
+    if (error) throw new Error(table + ': ' + error.message);
+    if (!data?.length) return rows;
+    rows.push(...data);
+    lastId = data[data.length - 1].id;
+  }
+}
+
+function applyClinicalSnapshot(patientRows, episodeRows, routineRows) {
+  const nextPatients = [];
+  const nextRoutines = [];
+  const byPatient = new Map();
+  const deletedIds = new Set();
+  for (const row of patientRows) {
+    const patient = {
+      id: row.id, nombre: row.nombre, apellido: row.apellido, edad: row.edad || 0,
+      diagId: row.diagnosis_id, notas: row.notas || '', dni: row.dni || '',
+      fechaNac: row.fecha_nac || '', episodios: [],
+    };
+    byPatient.set(row.id, patient);
+    nextPatients.push(patient);
+  }
+  for (const row of episodeRows) {
+    const patient = byPatient.get(row.patient_id);
+    if (row.deleted_at) {
+      deletedIds.add(row.id);
+      if (patient) patient.hasDeletedEpisodes = true;
+    } else if (patient) {
+      patient.episodios.push({ id: row.id, activo: row.activo !== false,
+        label: row.label || '', fecha: row.fecha || '', diagId: row.diagnosis_id,
+        notas: row.notas || '', routines: [], routineKine: {} });
+    }
+  }
+  for (const row of routineRows) {
+    const patient = byPatient.get(row.patient_id);
+    if (!patient || deletedIds.has(row.episode_id)) continue;
+    let episode = patient.episodios.find(ep => ep.id === row.episode_id);
+    if (!episode && row.episode_id == null) {
+      episode = patient.episodios[activeEpisodeIndex(patient)];
+      if (!episode && !patient.episodios.length && !patient.hasDeletedEpisodes) {
+        migratePatientEpisodes(patient);
+        episode = patient.episodios[0];
+      }
+    }
+    if (!episode) continue;
+    nextRoutines.push({ ...row, nivel: 'Principiante', kine: row.kine_id ?? null,
+      dias: row.dias || [], exercises: row.exercises || [], custom: true });
+    episode.routines.push(row.id);
+    episode.routineKine[row.id] = row.kine_id;
+  }
+  const routineIds = new Set(routineRows.map(row => row.id));
+  routines = routines.filter(r => !r.patient_id && !routineIds.has(r.id)).concat(nextRoutines);
+  patients = nextPatients.concat(patients.filter(p => !Number.isInteger(p.id) || p.id <= 0));
+  for (const id of pinnedPatients) if (!byPatient.has(id)) pinnedPatients.delete(id);
+}
+
+async function refreshClinicalData() {
+  const snapshot = await Promise.all(['patients', 'episodes', 'patient_routines'].map(readClinicalRows));
+  applyClinicalSnapshot(...snapshot);
+}
+
+let syncingClinicalData = false;
 async function forceSync() {
-  const btn = document.getElementById('sync-btn');
-  if (btn) { btn.innerHTML = 'Guardando...'; btn.disabled = true; }
-  const headerBtn = document.getElementById('header-sync-btn');
-  const headerIcon = document.getElementById('header-sync-icon');
-  if (headerBtn) headerBtn.disabled = true;
-  if (headerIcon) headerIcon.classList.add('icon-spin');
-
-  // 1. PUSH: guardar en Supabase todos los pacientes sin ID (no guardados aún)
-  let savedCount = 0;
-  for (const p of patients) {
-    if (!p.id || !Number.isInteger(p.id) || p.id <= 0) {
-      await dbSavePatient(p);
-      savedCount++;
+  if (syncingClinicalData) return;
+  syncingClinicalData = true;
+  const buttons = ['sync-btn', 'header-sync-btn'].map(id => document.getElementById(id)).filter(Boolean);
+  const icon = document.getElementById('header-sync-icon');
+  const detail = document.getElementById('modal-patient-detail');
+  const patientId = detail.classList.contains('open') ? currentDetailId : null;
+  const previousPatient = patients.find(p => p.id === patientId);
+  const episodeId = previousPatient?.episodios?.[currentEpisodeIdx]?.id;
+  buttons.forEach(button => { button.disabled = true; });
+  icon?.classList.add('icon-spin');
+  try {
+    await refreshClinicalData();
+    renderPatients();
+    renderPinnedPanel();
+    if (patientId === currentDetailId && detail.classList.contains('open')) {
+      const patient = patients.find(p => p.id === patientId);
+      if (patient) openDetail(patientId, patient.episodios.findIndex(ep => ep.id === episodeId));
+      else closeModal('patient-detail');
     }
+    toast('Sincronización completa ✓');
+  } catch (error) {
+    toast('Sincronización incompleta: ' + error.message, 5000);
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+    icon?.classList.remove('icon-spin');
+    syncingClinicalData = false;
   }
-
-  // 2. PUSH: guardar rutinas custom sin ID de Supabase
-  for (const r of routines.filter(r => r.custom && r.patient_id)) {
-    if (!r.id || !Number.isInteger(r.id)) {
-      await dbSaveRoutine(r, r.patient_id);
-    }
-  }
-
-  // 3. PULL: traer lo nuevo de Supabase sin borrar lo local
-  if (btn) btn.innerHTML = 'Actualizando...';
-  const [ptsRes, epsRes, prsRes, trashRes] = await Promise.all([
-    sb.from('patients').select('*').is('deleted_at', null).order('apellido'),
-    sb.from('episodes').select('*').order('id'),
-    sb.from('patient_routines').select('*').order('id'),
-    sb.from('patients').select('id').not('deleted_at', 'is', null),
-  ]);
-
-  if (trashRes.data) {
-    // No volver a mostrar pacientes enviados a la papelera desde otro dispositivo.
-    const trashIds = new Set(trashRes.data.map(p => p.id));
-    patients = patients.filter(p => !trashIds.has(p.id));
-    trashIds.forEach(id => pinnedPatients.delete(id));
-  }
-
-  if (ptsRes.data) {
-    // Merge: agregar pacientes que no están en local
-    ptsRes.data.forEach(p => {
-      const existing = patients.find(lp => lp.id === p.id);
-      if (!existing) {
-        patients.push({id:p.id, nombre:p.nombre, apellido:p.apellido,
-          edad:p.edad||0, diagId:p.diagnosis_id, notas:p.notas||'', dni:p.dni||'', fechaNac:p.fecha_nac||'', episodios:[]});
-      }
-    });
-  }
-
-  const deletedEpisodeIds = new Set((epsRes.data || []).filter(ep => ep.deleted_at).map(ep => ep.id));
-  removeDeletedEpisodes(deletedEpisodeIds);
-  if (epsRes.data) {
-    epsRes.data.forEach(ep => {
-      const pt = patients.find(p => p.id === ep.patient_id);
-      if (deletedEpisodeIds.has(ep.id)) {
-        if (pt) pt.hasDeletedEpisodes = true;
-        return;
-      }
-      const existing = pt?.episodios.find(e => e.id === ep.id);
-      if (existing) existing.activo = ep.activo !== false;
-      if (pt && !existing) {
-        pt.episodios.push({id:ep.id, activo:ep.activo !== false, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
-      }
-    });
-  }
-
-  if (prsRes.data) {
-    prsRes.data.forEach(pr => {
-      if (deletedEpisodeIds.has(pr.episode_id)) return;
-      if (!routines.find(r => r.id === pr.id)) {
-        routines.push({id:pr.id, nombre:pr.nombre, nivel:'Principiante', duracion:pr.duracion||45,
-          dias:pr.dias||[], exercises:pr.exercises||[], custom:true, kine:null,
-          share_code:pr.share_code, patient_id:pr.patient_id, episode_id:pr.episode_id});
-      }
-      const pt = patients.find(p => p.id === pr.patient_id);
-      if (pt) {
-        let ep = pt.episodios.find(e => e.id === pr.episode_id);
-        if (!ep && pt.episodios.length > 0) ep = pt.episodios[pt.episodios.length-1];
-        if (!ep) { ep = {id:null,routines:[],routineKine:{}}; pt.episodios.push(ep); }
-        if (!ep.routines.includes(pr.id)) ep.routines.push(pr.id);
-        ep.routineKine[pr.id] = pr.kine_id;
-      }
-    });
-  }
-
-  renderPatients();
-  if (typeof renderPinnedPanel === 'function') renderPinnedPanel();
-  if (btn) {
-    btn.innerHTML = '<svg width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg> Sincronizar';
-    btn.disabled = false;
-  }
-  if (headerBtn) headerBtn.disabled = false;
-  if (headerIcon) headerIcon.classList.remove('icon-spin');
-  const failed = [ptsRes, epsRes, prsRes, trashRes].find(result => result.error);
-  if (failed) toast('Sincronización incompleta: ' + failed.error.message, 5000);
-  else toast(`Sincronización completa ✓${savedCount ? ` · ${savedCount} elemento${savedCount>1?'s':''} guardado${savedCount>1?'s':''}` : ''}`);
 }
 
 async function doLogin() {
@@ -7178,56 +7226,17 @@ async function dbDeleteRoutine(id) {
 
 async function dbLoad() {
   toast('Cargando desde la nube...');
-  const [ptsRes, epsRes, prsRes, exRes] = await Promise.all([
-    sb.from('patients').select('*').is('deleted_at', null).order('apellido'),
-    sb.from('episodes').select('*').order('id'),
-    sb.from('patient_routines').select('*').order('id'),
+  const [clinical, exRes] = await Promise.allSettled([
+    refreshClinicalData(),
     sb.from('exercise_bank').select('nombre,yt,region,tipo,macro,descripcion,deleted'),
   ]);
+  if (clinical.status === 'rejected') toast('No se pudieron cargar las fichas: ' + clinical.reason.message, 5000);
+  if (exRes.status !== 'fulfilled') return;
+  const exerciseResult = exRes.value;
 
-  if (ptsRes.error) { console.error('patients:', ptsRes.error); }
-  if (ptsRes.data) {
-    patients = ptsRes.data.map(p => ({
-      id:p.id, nombre:p.nombre, apellido:p.apellido,
-      edad:p.edad||0, diagId:p.diagnosis_id, notas:p.notas||'', dni:p.dni||'', fechaNac:p.fecha_nac||'', episodios:[]
-    }));
-  }
-
-  const deletedEpisodeIds = new Set((epsRes.data || []).filter(ep => ep.deleted_at).map(ep => ep.id));
-  removeDeletedEpisodes(deletedEpisodeIds);
-  if (epsRes.data) {
-    epsRes.data.forEach(ep => {
-      const pt = patients.find(p => p.id === ep.patient_id);
-      if (deletedEpisodeIds.has(ep.id)) {
-        if (pt) pt.hasDeletedEpisodes = true;
-        return;
-      }
-      if (pt) pt.episodios.push({id:ep.id, activo:ep.activo !== false, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
-    });
-  }
-
-  if (prsRes.data) {
-    prsRes.data.forEach(pr => {
-      if (deletedEpisodeIds.has(pr.episode_id)) return;
-      // Remove any old version with same id
-      routines = routines.filter(r => r.id !== pr.id);
-      routines.push({id:pr.id, nombre:pr.nombre, nivel:'Principiante', duracion:pr.duracion||45,
-        dias:pr.dias||[], exercises:pr.exercises||[], custom:true, kine:null,
-        share_code:pr.share_code, patient_id:pr.patient_id, episode_id:pr.episode_id});
-      const pt = patients.find(p => p.id === pr.patient_id);
-      if (pt) {
-        let ep = pt.episodios.find(e => e.id === pr.episode_id);
-        if (!ep && pt.episodios.length > 0) ep = pt.episodios[pt.episodios.length-1];
-        if (!ep) { ep = {id:null,routines:[],routineKine:{}}; pt.episodios.push(ep); }
-        if (!ep.routines.includes(pr.id)) ep.routines.push(pr.id);
-        ep.routineKine[pr.id] = pr.kine_id;
-      }
-    });
-  }
-
-  if (exRes.data) {
+  if (exerciseResult.data) {
     let nextCustomExId = 900000;
-    exRes.data.forEach(saved => {
+    exerciseResult.data.forEach(saved => {
       const idx = exerciseBank.findIndex(e => e.nombre === saved.nombre);
       const regions = exerciseRegions(saved);
       if (saved.deleted) {
@@ -7352,31 +7361,41 @@ window.saveCustomRoutine = async function() {
   }
 };
 
-window._doConfirmBankAssign = async function() {
+let assigningPatientRoutine = false;
+async function assignRoutineToEpisode(patientId, routineId, targetEpisode, kine, fromRoutinesView = false) {
+  if (assigningPatientRoutine) return;
+  const patient = patients.find(p => p.id === patientId);
+  const source = routines.find(r => r.id === routineId);
+  const index = patient?.episodios?.findIndex(ep => ep === targetEpisode || (targetEpisode?.id && ep.id === targetEpisode.id)) ?? -1;
+  const destination = patient?.episodios?.[index];
+  if (!source || !destination || destination.activo === false) { toast('Seleccioná una rutina y un episodio activo'); return; }
+  assigningPatientRoutine = true;
   try {
-    const {patientId,rid} = pendingKineAction;
-    const presetR = routines.find(r=>r.id===rid);
-    if (!presetR) return;
-    const pt = patients.find(p=>p.id===patientId);
-    migratePatientEpisodes(pt);
-    const _epIdx = (typeof currentEpisodeIdx==='number'&&pt.episodios[currentEpisodeIdx])?currentEpisodeIdx:pt.episodios.length-1;
-    const newR = {id:null,nombre:presetR.nombre,nivel:presetR.nivel,duracion:presetR.duracion,
-      dias:presetR.dias,exercises:JSON.parse(JSON.stringify(presetR.exercises)),
-      custom:true,kine:selectedKine,categoria:presetR.categoria,criterio:presetR.criterio};
-    routines.push(newR);
-    restoreAssignModal(); closeModal('assign');
-    toast('Guardando rutina...');
-    await dbSaveRoutine(newR, patientId);
-    if (!pt.episodios[_epIdx].routines.includes(newR.id)) pt.episodios[_epIdx].routines.push(newR.id);
-    if (!pt.episodios[_epIdx].routineKine) pt.episodios[_epIdx].routineKine={};
-    pt.episodios[_epIdx].routineKine[newR.id] = selectedKine;
+    const episodeId = await dbEnsureEpisodeById(patientId, index);
+    if (!episodeId) throw new Error('No se pudo identificar el episodio');
+    const copy = { id: null, nombre: source.nombre, duracion: source.duracion, nivel: source.nivel,
+      dias: [...(source.dias || [])], exercises: JSON.parse(JSON.stringify(source.exercises || [])),
+      categoria: source.categoria, criterio: source.criterio, custom: true, kine, _fromPreset: source.id };
+    await dbSaveRoutine(copy, patientId, episodeId);
+    routines.push(copy);
+    destination.routines.push(copy.id);
+    (destination.routineKine ||= {})[copy.id] = kine;
+    if (!fromRoutinesView) restoreAssignModal();
+    closeModal('assign');
     renderPatients();
-    setTimeout(() => openDetail(patientId), 100);
+    if (fromRoutinesView) selectRoutine(copy.id);
+    else openDetail(patientId, index);
     toast('Rutina asignada ✓');
-  } catch(err) {
-    console.error('Error asignando rutina:', err);
-    toast('⚠️ Error al asignar rutina: ' + err.message);
+  } catch (error) {
+    toast('No se pudo asignar la rutina: ' + error.message);
+  } finally {
+    assigningPatientRoutine = false;
   }
+}
+
+window._doConfirmBankAssign = async function() {
+  const { patientId, rid, targetEpisode } = pendingKineAction || {};
+  await assignRoutineToEpisode(patientId, rid, targetEpisode, selectedKine);
 };
 
 // Override backup to download JSON
