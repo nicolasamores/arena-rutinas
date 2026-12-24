@@ -223,6 +223,20 @@ nav { display: flex; flex-direction: column; gap: 3px; }
  transform: translateY(12px) scale(0.99); transition: transform 0.2s;
 }
 .overlay.open .modal { transform: translateY(0) scale(1); }
+/* Native dialogs open in the browser's top layer. */
+dialog.modal[open] {
+ position: fixed;
+ inset: 0;
+ margin: auto;
+ height: fit-content;
+ max-width: calc(100% - 24px);
+ max-height: min(85vh, calc(100dvh - 24px));
+ border: 1px solid var(--border);
+ color: var(--text);
+ transform: none;
+}
+dialog.modal::backdrop { background: rgba(20,20,15,0.3); }
+
 .modal-title { font-family: 'Fraunces', serif; font-size: 22px; margin-bottom: 20px; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
 
@@ -669,8 +683,7 @@ html { touch-action: pan-x pan-y; }
     padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
       max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
-  .overlay > .modal, dialog.modal { max-height: min(90vh, 92dvh) !important; }
-  dialog.modal { margin: auto; }
+  .overlay > .modal { max-height: min(90vh, 92dvh) !important; }
   #login-screen { overflow-y: auto; padding: 12px; }
   #login-screen > div { width: min(360px, 100%) !important; padding: 24px !important; }
   input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
@@ -1278,7 +1291,7 @@ html { touch-action: pan-x pan-y; }
 </div>
 
 
-<dialog id="manual-routine-exercise" class="modal" style="width:min(460px,calc(100% - 32px));max-height:90vh;overflow:auto">
+<dialog id="manual-routine-exercise" class="modal" style="width:min(460px,calc(100% - 32px));overflow:auto">
   <form id="manual-routine-exercise-form" onsubmit="addManualRoutineExercise(event)">
     <div class="modal-title">Agregar ejercicio manual</div>
     <div class="form-group">
@@ -1300,7 +1313,7 @@ html { touch-action: pan-x pan-y; }
   </form>
 </dialog>
 
-<dialog id="csv-preview" class="modal" style="width:min(560px,calc(100% - 32px));max-height:85vh;overflow:auto">
+<dialog id="csv-preview" class="modal" style="width:min(560px,calc(100% - 32px));overflow:auto">
  <form>
   <div class="modal-title">Revisar importación de CSV</div>
   <p data-destination></p>
@@ -1311,7 +1324,7 @@ html { touch-action: pan-x pan-y; }
   </div>
  </form>
 </dialog>
-<dialog id="move-routine" class="modal" style="width:min(450px,calc(100% - 32px));max-height:85vh;overflow:auto">
+<dialog id="move-routine" class="modal" style="width:min(450px,calc(100% - 32px));overflow:auto">
  <form>
   <div class="modal-title">Mover rutina a otro episodio</div>
   <p data-routine></p>
@@ -1324,7 +1337,7 @@ html { touch-action: pan-x pan-y; }
  </form>
 </dialog>
 
-<dialog id="duplicate-week" class="modal" style="width:min(450px,calc(100% - 32px));max-height:85vh;overflow:auto">
+<dialog id="duplicate-week" class="modal" style="width:min(450px,calc(100% - 32px));overflow:auto">
  <form>
   <div class="modal-title">Duplicar semana</div>
   <p data-source></p>
