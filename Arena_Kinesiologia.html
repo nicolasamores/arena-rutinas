@@ -727,7 +727,7 @@ html { touch-action: pan-x pan-y; }
 .home-header { align-items: center; }
 .home-actions, .home-links { display: flex; gap: 8px; flex-wrap: wrap; }
 .home-metrics, .home-workspace { display: grid; gap: 14px; max-width: 1060px; }
-.home-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 18px; }
+.home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 18px; }
 .home-workspace { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .home-card { padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 0; }
 .home-metric { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; text-align: left; color: var(--text); font: inherit; }
@@ -735,6 +735,15 @@ button.home-metric { cursor: pointer; }
 button.home-metric:hover, .home-patient:hover { border-color: var(--accent-mid); background: var(--accent-light); }
 .home-count { font: 600 clamp(24px, 5vw, 38px)/1 'Fraunces', serif; color: var(--accent); }
 .home-card h2 { font-size: 16px; margin-bottom: 12px; }
+.home-injuries { grid-column: 1 / -1; }
+.home-injuries ol { list-style: none; counter-reset: diagnosis; margin-top: 8px; }
+.home-injuries li { counter-increment: diagnosis; display: flex; align-items: baseline; gap: 9px;
+ padding: 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.home-injuries li:last-child { border-bottom: 0; }
+.home-injuries li::before { content: counter(diagnosis) "."; font-weight: 700; color: var(--accent); }
+.home-injuries li span { flex: 1; min-width: 0; }
+.home-injuries li strong { flex-shrink: 0; }
+
 .home-patient-results { display: grid; gap: 6px; margin-top: 10px; }
 .home-patient { font: inherit; text-align: left; overflow-wrap: anywhere; padding: 10px 12px; min-height: 44px; cursor: pointer; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
 .home-empty { color: var(--muted); font-size: 13px; }
@@ -847,9 +856,6 @@ button.home-metric:hover, .home-patient:hover { border-color: var(--accent-mid);
     <span class="home-count" id="home-patient-count">—</span><span>Pacientes registrados</span>
    </button>
    <div class="home-card home-metric">
-    <span class="home-count" id="home-episode-count">—</span><span>Episodios activos</span>
-   </div>
-   <div class="home-card home-metric">
     <span class="home-count" id="home-routine-count">—</span><span>Rutinas en episodios activos</span>
    </div>
   </div>
@@ -867,6 +873,12 @@ button.home-metric:hover, .home-patient:hover { border-color: var(--accent-mid);
      <button type="button" class="btn btn-secondary" onclick="showView('exercises')">Banco de ejercicios</button>
      <button type="button" class="btn btn-secondary" onclick="showView('informes')">Informes</button>
     </div>
+   </section>
+   <section class="home-card home-injuries" aria-labelledby="home-injuries-label">
+    <h2 id="home-injuries-label">Top 3 lesiones más frecuentes</h2>
+    <p class="home-empty">Pacientes únicos por diagnóstico registrado</p>
+    <ol id="home-injury-ranking"></ol>
+    <p id="home-injury-empty" class="home-empty" hidden>Sin diagnósticos registrados.</p>
    </section>
   </div>
  </section>
@@ -1947,9 +1959,36 @@ function renderHome() {
  const assigned = new Set(activeEpisodes.flatMap(episode => episode.routines || []));
  const count = routines.filter(routine => assigned.has(routine.id)).length;
  document.getElementById('home-patient-count').textContent = patients.length;
- document.getElementById('home-episode-count').textContent = activeEpisodes.length;
  document.getElementById('home-routine-count').textContent = count;
  renderHomePatientResults();
+ renderHomeInjuryRanking();
+}
+
+function renderHomeInjuryRanking() {
+ const names = new Map(diagnoses.map(diagnosis => [String(diagnosis.id), diagnosis.nombre]));
+ const counts = new Map();
+ for (const patient of patients) {
+   const ids = (patient.episodios || []).filter(episode => !episode.deleted_at)
+     .map(episode => episode.diagId).filter(id => names.has(String(id)));
+   if (!ids.length && !patient.hasDeletedEpisodes && names.has(String(patient.diagId))) {
+     ids.push(patient.diagId);
+   }
+   for (const id of new Set(ids.map(String))) counts.set(id, (counts.get(id) || 0) + 1);
+ }
+ const top = [...counts].sort(([a, countA], [b, countB]) =>
+   countB - countA || names.get(a).localeCompare(names.get(b), 'es')).slice(0, 3);
+ const ranking = document.getElementById('home-injury-ranking');
+ ranking.replaceChildren();
+ document.getElementById('home-injury-empty').hidden = top.length > 0;
+ for (const [id, count] of top) {
+   const item = document.createElement('li');
+   const name = document.createElement('span');
+   const total = document.createElement('strong');
+   name.textContent = names.get(id);
+   total.textContent = `${count} ${count === 1 ? 'paciente' : 'pacientes'}`;
+   item.append(name, total);
+   ranking.appendChild(item);
+ }
 }
 
 function renderHomePatientResults() {
