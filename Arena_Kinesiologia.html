@@ -1834,7 +1834,7 @@ function renderPatients(filter = '') {
 // ---- episode helpers ----
 function migratePatientEpisodes(p) {
   // Migrate old flat structure to episodes array on first access
-  if (!p.episodios || p.episodios.length === 0) {
+  if (!p.episodios || (p.episodios.length === 0 && !p.hasDeletedEpisodes)) {
     p.episodios = [{
       idx: 0,
       label: 'Episodio 1',
@@ -1910,7 +1910,7 @@ document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' añ
       <button class="btn btn-ghost btn-xs" onclick="editEpisodioMeta(${p.id},${currentEpisodeIdx})">Editar episodio</button>
       ${ep.routines?.length ? `<button class="btn btn-secondary btn-xs" onclick="openDuplicateWeek(${p.id},${currentEpisodeIdx})">Duplicar semana</button>` : ''}
       <button class="btn btn-ghost btn-xs" onclick="setEpisodeArchived(${p.id},${currentEpisodeIdx},true,this)">Archivar episodio</button>
-      ${p.episodios.length > 1 ? `<button class="btn btn-danger btn-xs" onclick="deleteEpisodio(${p.id},${currentEpisodeIdx})">Eliminar</button>` : ''}
+      ${p.episodios.length > 1 ? `<button class="btn btn-danger btn-xs" onclick="deleteEpisodio(${p.id},${currentEpisodeIdx},this)">Eliminar</button>` : ''}
     </div>` : ''}`;
 
   // Routines for this episode
@@ -2180,17 +2180,55 @@ async function saveEpisodioMeta(patientId, epIdx) {
   }
 }
 
-function deleteEpisodio(patientId, epIdx) {
-  const p = patients.find(p => p.id === patientId);
-  if (!confirm('¿Eliminar este episodio y sus rutinas asignadas?')) return;
-  // Remove routines that belong only to this episode
-  const epRoutines = p.episodios[epIdx].routines || [];
-  routines = routines.filter(r => !epRoutines.includes(r.id) || !r.custom);
-  p.episodios.splice(epIdx, 1);
-  lsSave();
-  openDetail(patientId, Math.max(0, epIdx - 1));
+async function deleteEpisodio(patientId, episodeIndex, button) {
+  const patient = patients.find(p => p.id === patientId);
+  const episode = patient?.episodios?.[episodeIndex];
+  if (!episode || button.disabled) return;
+  if (!confirm('¿Quitar este episodio y sus rutinas de la ficha? Los registros se conservarán en Supabase.')) return;
+  button.disabled = true;
+  try {
+    const episodeId = await dbEnsureEpisodeById(patientId, episodeIndex);
+    if (!episodeId) throw new Error('No se encontró el episodio en Supabase');
+    const { data, error } = await sb.from('episodes')
+      .update({ deleted_at: new Date().toISOString(), activo: false })
+      .eq('id', episodeId).eq('patient_id', patientId)
+      .is('deleted_at', null).select('id,deleted_at').maybeSingle();
+    if (error || data?.id !== episodeId || !data.deleted_at) {
+      throw new Error(error?.message || 'Supabase no confirmó la eliminación');
+    }
+    removeDeletedEpisodes(new Set([episodeId]));
+    renderPatients();
+    renderPinnedPanel();
+    if (currentDetailId === patientId && document.getElementById('modal-patient-detail').classList.contains('open')) {
+      openDetail(patientId, episodeIndex - 1);
+    }
+    toast('Episodio quitado de la ficha');
+  } catch (error) {
+    toast('No se pudo eliminar el episodio: ' + error.message, 5000);
+  } finally {
+    button.disabled = false;
+  }
 }
 
+function removeDeletedEpisodes(deletedIds) {
+  if (!deletedIds.size) return;
+  const detachedRoutineIds = new Set();
+  const retainedRoutineIds = new Set();
+  for (const patient of patients) {
+    if (!patient.episodios) continue;
+    patient.episodios = patient.episodios.filter(episode => {
+      const deleted = deletedIds.has(episode.id);
+      if (deleted) patient.hasDeletedEpisodes = true;
+      const ids = deleted ? detachedRoutineIds : retainedRoutineIds;
+      (episode.routines || []).forEach(id => ids.add(id));
+      return !deleted;
+    });
+  }
+  routines = routines.filter(routine => !routine.custom || (
+    !deletedIds.has(routine.episode_id) &&
+    (!detachedRoutineIds.has(routine.id) || retainedRoutineIds.has(routine.id))
+  ));
+}
 
 function editPatient(id) {
  const p = patients.find(p => p.id === id);
@@ -6877,9 +6915,15 @@ async function forceSync() {
     });
   }
 
+  const deletedEpisodeIds = new Set((epsRes.data || []).filter(ep => ep.deleted_at).map(ep => ep.id));
+  removeDeletedEpisodes(deletedEpisodeIds);
   if (epsRes.data) {
     epsRes.data.forEach(ep => {
       const pt = patients.find(p => p.id === ep.patient_id);
+      if (deletedEpisodeIds.has(ep.id)) {
+        if (pt) pt.hasDeletedEpisodes = true;
+        return;
+      }
       const existing = pt?.episodios.find(e => e.id === ep.id);
       if (existing) existing.activo = ep.activo !== false;
       if (pt && !existing) {
@@ -6890,6 +6934,7 @@ async function forceSync() {
 
   if (prsRes.data) {
     prsRes.data.forEach(pr => {
+      if (deletedEpisodeIds.has(pr.episode_id)) return;
       if (!routines.find(r => r.id === pr.id)) {
         routines.push({id:pr.id, nombre:pr.nombre, nivel:'Principiante', duracion:pr.duracion||45,
           dias:pr.dias||[], exercises:pr.exercises||[], custom:true, kine:null,
@@ -7032,15 +7077,22 @@ async function dbLoad() {
     }));
   }
 
+  const deletedEpisodeIds = new Set((epsRes.data || []).filter(ep => ep.deleted_at).map(ep => ep.id));
+  removeDeletedEpisodes(deletedEpisodeIds);
   if (epsRes.data) {
     epsRes.data.forEach(ep => {
       const pt = patients.find(p => p.id === ep.patient_id);
+      if (deletedEpisodeIds.has(ep.id)) {
+        if (pt) pt.hasDeletedEpisodes = true;
+        return;
+      }
       if (pt) pt.episodios.push({id:ep.id, activo:ep.activo !== false, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
     });
   }
 
   if (prsRes.data) {
     prsRes.data.forEach(pr => {
+      if (deletedEpisodeIds.has(pr.episode_id)) return;
       // Remove any old version with same id
       routines = routines.filter(r => r.id !== pr.id);
       routines.push({id:pr.id, nombre:pr.nombre, nivel:'Principiante', duracion:pr.duracion||45,
