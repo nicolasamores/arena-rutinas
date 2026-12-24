@@ -2255,9 +2255,9 @@ function selectRoutine(id) {
        <div class="ex-item">
          <div class="ex-info">
            <div class="ex-name">${routineText(ex.name)}</div>
-           <div class="ex-sets">${ex.series} series × ${ex.reps} reps · ${ex.descanso}s descanso${ex.rpe ? ' · '+ex.rpe : ''}</div>
+           <div class="ex-sets">${routineText(ex.series)} series × ${routineText(ex.reps)} reps · ${ex.descanso}s descanso${ex.rpe ? ' · '+routineText(ex.rpe) : ''}</div>
            ${ex.desc ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">'+routineText(ex.desc)+'</div>' : ''}
-           ${ex.notas ? '<div style="font-size:11px;color:var(--accent);margin-top:3px;font-style:italic">📝 '+ex.notas+'</div>' : ''}
+           ${ex.notas ? '<div style="font-size:11px;color:var(--accent);margin-top:3px;font-style:italic">📝 '+routineText(ex.notas)+'</div>' : ''}
          </div>
          ${ex.yt ? '<a class="ex-yt" href="'+ex.yt.replace('embed/','watch?v=')+'" target="_blank">▶ YouTube</a>' : ''}
        </div>`).join('');
@@ -2271,9 +2271,9 @@ function selectRoutine(id) {
          <div class="ex-item">
            <div class="ex-info">
              <div class="ex-name">${routineText(ex.name)}</div>
-             <div class="ex-sets">${ex.series} series × ${ex.reps} reps · ${ex.descanso}s descanso${ex.rpe ? ' · '+ex.rpe : ''}</div>
+             <div class="ex-sets">${routineText(ex.series)} series × ${routineText(ex.reps)} reps · ${ex.descanso}s descanso${ex.rpe ? ' · '+routineText(ex.rpe) : ''}</div>
              ${ex.desc ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">'+routineText(ex.desc)+'</div>' : ''}
-             ${ex.notas ? '<div style="font-size:11px;color:var(--accent);margin-top:3px;font-style:italic">📝 '+ex.notas+'</div>' : ''}
+             ${ex.notas ? '<div style="font-size:11px;color:var(--accent);margin-top:3px;font-style:italic">📝 '+routineText(ex.notas)+'</div>' : ''}
            </div>
            ${ex.yt ? '<a class="ex-yt" href="'+ex.yt.replace('embed/','watch?v=')+'" target="_blank">▶ YouTube</a>' : ''}
          </div>`).join('')}
@@ -2766,7 +2766,7 @@ async function generatePDF(patientId) {
  const ex = r.exercises[ei];
  // Siempre tomar el yt del banco si existe (puede haber sido actualizado)
  const bankEx = exerciseBank.find(e => e.nombre === ex.name);
- if (bankEx && bankEx.yt) ex.yt = bankEx.yt;
+ if (!ex.routineOnly && bankEx && bankEx.yt) ex.yt = bankEx.yt;
  // Bloque header en PDF
  const exBloque = ex.bloque || 1;
  if (_hasBloques && exBloque !== _lastBloque) {
@@ -5149,8 +5149,8 @@ function renderAssignPreview(rid) {
           <div style="width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;margin-top:1px">${num++}</div>
           <div style="flex:1;min-width:0">
             <div style="font-size:12px;font-weight:600;color:var(--accent)">${routineText(ex.name)}${ytUrl ? ` <a href="${ytUrl}" target="_blank" style="color:#ff0000;font-size:10px;text-decoration:none;font-weight:700">▶</a>` : ''}</div>
-            <div style="font-size:11px;color:var(--muted);margin-top:1px">${ex.series} · ${ex.reps}${ex.descanso ? ' · ' + ex.descanso + 's' : ''}${ex.rpe ? ' · ' + ex.rpe : ''}</div>
-            ${ex.notas ? `<div style="font-size:10px;color:var(--accent);font-style:italic;margin-top:2px">📝 ${ex.notas}</div>` : ''}
+            <div style="font-size:11px;color:var(--muted);margin-top:1px">${routineText(ex.series)} · ${routineText(ex.reps)}${ex.descanso ? ' · ' + ex.descanso + 's' : ''}${ex.rpe ? ' · ' + routineText(ex.rpe) : ''}</div>
+            ${ex.notas ? `<div style="font-size:10px;color:var(--accent);font-style:italic;margin-top:2px">📝 ${routineText(ex.notas)}</div>` : ''}
           </div>
         </div>`;
     });
@@ -5536,11 +5536,11 @@ function renderEditRoutineExList() {
         <div style="display:grid;grid-template-columns:${_isFuerza ? '1fr 1fr 1fr 1fr' : '1fr 1fr 1fr'};gap:10px;padding:10px 13px">
           <div>
             <div class="form-label" style="margin-bottom:4px">Series</div>
-            <input class="form-input" value="${ex.series || ''}" onchange="updateEditEx(${i},'series',this.value)" placeholder="3">
+            <input class="form-input" value="${routineText(ex.series)}" onchange="updateEditEx(${i},'series',this.value)" placeholder="3">
           </div>
           <div>
             <div class="form-label" style="margin-bottom:4px">Reps / Tiempo</div>
-            <input class="form-input" value="${ex.reps || ''}" onchange="updateEditEx(${i},'reps',this.value)" placeholder="10">
+            <input class="form-input" value="${routineText(ex.reps)}" onchange="updateEditEx(${i},'reps',this.value)" placeholder="10">
           </div>
           <div>
             <div class="form-label" style="margin-bottom:4px">Descanso (seg)</div>
@@ -5548,12 +5548,12 @@ function renderEditRoutineExList() {
           </div>
           ${_isFuerza ? `<div>
             <div class="form-label" style="margin-bottom:4px">RPE / RIR</div>
-            <input class="form-input" value="${ex.rpe || ''}" onchange="updateEditEx(${i},'rpe',this.value)" placeholder="RPE 7 / RIR 3">
+            <input class="form-input" value="${routineText(ex.rpe)}" onchange="updateEditEx(${i},'rpe',this.value)" placeholder="RPE 7 / RIR 3">
           </div>` : ''}
         </div>
         <div style="padding:0 13px 10px">
           <div class="form-label" style="margin-bottom:4px">Notas del ejercicio</div>
-          <input class="form-input" value="${ex.notas || ''}" onchange="updateEditEx(${i},'notas',this.value)" placeholder="Indicaciones específicas para este paciente...">
+          <input class="form-input" value="${routineText(ex.notas)}" onchange="updateEditEx(${i},'notas',this.value)" placeholder="Indicaciones específicas para este paciente...">
         </div>
         <div style="padding:0 13px 10px;display:flex;align-items:center;gap:8px">
           <div style="flex:1">
@@ -6183,11 +6183,11 @@ function openRoutineDrawer(routineId) {
           ${ex.desc ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${routineText(ex.desc)}</div>` : ''}
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <div style="background:var(--accent-light);border-radius:7px;padding:4px 10px;text-align:center;min-width:44px">
-              <div style="font-size:13px;font-weight:700;color:var(--accent)">${ex.series}</div>
+              <div style="font-size:13px;font-weight:700;color:var(--accent)">${routineText(ex.series)}</div>
               <div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Series</div>
             </div>
             <div style="background:var(--accent-light);border-radius:7px;padding:4px 10px;text-align:center;min-width:44px">
-              <div style="font-size:13px;font-weight:700;color:var(--accent)">${ex.reps}</div>
+              <div style="font-size:13px;font-weight:700;color:var(--accent)">${routineText(ex.reps)}</div>
               <div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Reps</div>
             </div>
             ${ex.descanso ? `<div style="background:var(--accent-light);border-radius:7px;padding:4px 10px;text-align:center;min-width:44px">
@@ -6195,11 +6195,11 @@ function openRoutineDrawer(routineId) {
               <div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Descanso</div>
             </div>` : ''}
             ${ex.rpe ? `<div style="background:var(--accent-light);border-radius:7px;padding:4px 10px;text-align:center;min-width:44px">
-              <div style="font-size:13px;font-weight:700;color:var(--accent)">${ex.rpe}</div>
+              <div style="font-size:13px;font-weight:700;color:var(--accent)">${routineText(ex.rpe)}</div>
               <div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">RPE/RIR</div>
             </div>` : ''}
           </div>
-          ${ex.notas ? `<div style="margin-top:8px;font-size:11px;color:var(--accent);font-style:italic;background:var(--accent-light);border-radius:6px;padding:5px 9px">📝 ${ex.notas}</div>` : ''}
+          ${ex.notas ? `<div style="margin-top:8px;font-size:11px;color:var(--accent);font-style:italic;background:var(--accent-light);border-radius:6px;padding:5px 9px">📝 ${routineText(ex.notas)}</div>` : ''}
         </div>
       </div>`;
     });
@@ -6363,28 +6363,45 @@ async function importRoutineCSVForPatient(file, patientId) {
         const cols = []; let cur = '', inQ = false;
         for (let i = 0; i < line.length; i++) {
           const c = line[i];
-          if (c === '"') { inQ = !inQ; }
+          if (c === '"' && inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else if (c === '"') { inQ = !inQ; }
           else if (c === ',' && !inQ) { cols.push(cur.trim()); cur = ''; }
           else cur += c;
         }
         cols.push(cur.trim());
-        return cols.map(v => v.replace(/^"|"$/g, '').trim());
+        if (inQ) throw new Error("Hay comillas sin cerrar en el CSV");
+        return cols;
       }
 
       const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase().replace(/\s+/g,'_'));
       const hasDia = headers.includes('dia');
+      const manual = headers.includes('nombre_ejercicio');
       const rows = lines.slice(1).map(l => {
         const vals = parseCSVLine(l);
         const obj = {};
         headers.forEach((h, i) => obj[h] = vals[i] || '');
         return obj;
-      }).filter(r => r.ejercicio_id || r.id);
+      }).filter(r => manual ? Object.values(r).some(Boolean) : (r.ejercicio_id || r.id));
 
       if (!rows.length) { toast('No se encontraron ejercicios válidos'); return; }
 
       const notFound = [];
 
-      function buildExercise(r) {
+      function buildExercise(r, index) {
+        if (manual) {
+          const name = r.nombre_ejercicio;
+          if (!name) throw new Error(`Fila ${index + 2}: falta el nombre del ejercicio`);
+          const yt = normalizeYT(r.youtube || '');
+          if (!/^https:\/\/www\.youtube\.com\/embed\/[A-Za-z0-9_-]{11}$/.test(yt)) {
+            throw new Error(`Fila ${index + 2}: enlace de YouTube inválido para ${name}`);
+          }
+          return {
+            name, desc: r.descripcion || '', yt, routineOnly: true,
+            series: r.series || '3', reps: r.reps || '10',
+            descanso: r.descanso_seg ? Math.max(0, parseInt(r.descanso_seg, 10) || 0) : 45,
+            rpe: r.rpe || '', notas: r.notas || '', bloque: Math.max(1, parseInt(r.bloque, 10) || 1),
+          };
+        }
         const id = parseInt(r.ejercicio_id || r.id);
         const bankEx = id ? exerciseBank.find(e => e.id === id) : null;
         if (!bankEx && id) notFound.push(id);
@@ -6401,6 +6418,7 @@ async function importRoutineCSVForPatient(file, patientId) {
         };
       }
 
+      const exercises = rows.map(buildExercise);
       let routinesToImport = [];
       const baseNombre = prompt('Nombre base para las rutinas (se agregará el día):', file.name.replace('.csv','')) || 'Rutina';
 
@@ -6408,10 +6426,10 @@ async function importRoutineCSVForPatient(file, patientId) {
         // Group by day — one routine per day
         const diasOrder = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
         const byDia = {};
-        rows.forEach(r => {
+        rows.forEach((r, index) => {
           const dia = r.dia || 'Sin día';
           if (!byDia[dia]) byDia[dia] = [];
-          byDia[dia].push(r);
+          byDia[dia].push(exercises[index]);
         });
         // Sort days
         const sortedDias = Object.keys(byDia).sort((a,b) => {
@@ -6422,7 +6440,7 @@ async function importRoutineCSVForPatient(file, patientId) {
           routinesToImport.push({
             nombre: `${baseNombre} · ${dia}`,
             dias: [dia],
-            exercises: byDia[dia].map(buildExercise),
+            exercises: byDia[dia],
           });
         });
       } else {
@@ -6430,7 +6448,7 @@ async function importRoutineCSVForPatient(file, patientId) {
         routinesToImport.push({
           nombre: baseNombre,
           dias: [],
-          exercises: rows.map(buildExercise),
+          exercises,
         });
       }
 
