@@ -622,6 +622,9 @@ nav { display: flex; flex-direction: column; gap: 3px; }
 }
 .drawer-ex-body { padding: 8px 13px 10px; }
 </style>
+<link rel="manifest" href="./arena-rutinas.webmanifest">
+<link rel="apple-touch-icon" href="./arena-rutinas-180.png">
+<meta name="theme-color" content="#115b30">
 </head>
 <body>
 
@@ -7638,6 +7641,15 @@ function escHtml(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&
   const { data: { session } } = await sb.auth.getSession();
   if (session) await initApp();
 })();
+</script>
+<script>
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./arena-rutinas-sw.js').catch(error => {
+      console.warn('No se pudo iniciar la versión instalable de ARENA', error);
+    });
+  });
+}
 </script>
 </body>
 </html>
