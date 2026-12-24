@@ -1134,7 +1134,7 @@ nav { display: flex; flex-direction: column; gap: 3px; }
    <button type="button" class="btn btn-ghost btn-sm" onclick="openManualRoutineExercise('custom')">+ Agregar ejercicio manual</button>
    <div class="modal-footer">
      <button class="btn btn-secondary" onclick="closeModal('custom-routine')">Cancelar</button>
-     <button class="btn btn-primary" onclick="saveCustomRoutine()">Asignar al paciente</button>
+     <button class="btn btn-primary" id="crt-save-button" onclick="saveCustomRoutine()">Asignar al paciente</button>
    </div>
  </div>
 </div>
@@ -1212,6 +1212,30 @@ nav { display: flex; flex-direction: column; gap: 3px; }
       <button type="submit" class="btn btn-primary">Agregar a la rutina</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="csv-preview" class="modal" style="width:min(560px,calc(100% - 32px));max-height:85vh;overflow:auto">
+ <form>
+  <div class="modal-title">Revisar importación de CSV</div>
+  <p data-destination></p>
+  <div data-rows></div>
+  <div class="modal-footer">
+   <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">Cancelar</button>
+   <button type="submit" class="btn btn-primary">Continuar</button>
+  </div>
+ </form>
+</dialog>
+<dialog id="move-routine" class="modal" style="width:min(450px,calc(100% - 32px));max-height:85vh;overflow:auto">
+ <form>
+  <div class="modal-title">Mover rutina a otro episodio</div>
+  <p data-routine></p>
+  <label class="form-label" for="move-routine-destination">Episodio de destino</label>
+  <select id="move-routine-destination" name="destination" class="form-select" required></select>
+  <div class="modal-footer">
+   <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">Cancelar</button>
+   <button type="submit" class="btn btn-primary">Mover rutina</button>
+  </div>
+ </form>
 </dialog>
 
 <!-- KINESIÓLOGO SELECTOR -->
@@ -1893,6 +1917,7 @@ document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' añ
       <svg width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
       Editar
     </button>
+    ${r.custom && p.episodios.some(other => other !== ep && other.activo !== false) ? `<button class="btn btn-ghost btn-sm" onclick="openMoveRoutine(${p.id},${r.id})">Mover</button>` : ''}
     <button class="btn btn-danger btn-sm" onclick="unassignRoutine(${p.id},${r.id})">Quitar</button>
   </div>
   </div>`).join('')
@@ -5063,11 +5088,16 @@ function updateRoutineEx(i, field, val) {
 
 
 // ========== CUSTOM PATIENT ROUTINES ==========
+let customRoutineDestination = null;
 let customRoutineExercises = []; // exercises for custom routine modal
 
 function openCustomRoutine() {
+  const patient = patients.find(p => p.id === currentDetailId);
+  if (!patient) return;
+  const { ep } = getActiveEpisodio(patient);
+  if (!ep) { toast('Seleccioná un episodio activo'); return; }
   closeModal('patient-detail');
-  askKine({ type: 'custom', patientId: currentDetailId });
+  askKine({ type: 'custom', patientId: patient.id, targetEpisode: ep });
 }
 function _doOpenCustomRoutine() {
   customRoutineExercises = [];
@@ -5490,7 +5520,11 @@ function selectKine(name) {
   if (!pendingKineAction) return;
   const { type, patientId } = pendingKineAction;
   if (type === 'assign-preset')  { _doAssignPreset(patientId); }
-  if (type === 'custom')         { _doOpenCustomRoutine(); }
+  if (type === 'custom') {
+    customRoutineDestination = { patientId, episode: pendingKineAction.targetEpisode, kine: name };
+    pendingKineAction = null;
+    _doOpenCustomRoutine();
+  }
   if (type === 'bank-assign')    { _doConfirmBankAssign(); }
   if (type === 'csv-import') {
     const { routinesToImport, targetEpisode } = pendingKineAction;
@@ -6481,7 +6515,9 @@ async function importRoutineCSVForPatient(file, patientId) {
 
       const exercises = rows.map(buildExercise);
       let routinesToImport = [];
-      const baseNombre = prompt('Nombre base para las rutinas (se agregará el día):', file.name.replace('.csv','')) || 'Rutina';
+      const inputName = prompt('Nombre base para las rutinas (se agregará el día):', file.name.replace(/\.csv$/i, ''));
+      if (inputName === null) return;
+      const baseNombre = inputName.trim() || 'Rutina';
 
       if (hasDia) {
         // Group by day — one routine per day
@@ -6515,9 +6551,7 @@ async function importRoutineCSVForPatient(file, patientId) {
 
       if (notFound.length) toast(`⚠️ IDs no encontrados en el banco: ${notFound.join(', ')}`);
 
-      pendingKineAction = { type: 'csv-import', patientId, routinesToImport, targetEpisode };
-      selectedKine = null;
-      openModal('kine-select');
+      previewCSVImport(patientId, routinesToImport, targetEpisode);
 
     } catch(err) {
       toast('Error al leer CSV: ' + err.message);
@@ -6525,6 +6559,95 @@ async function importRoutineCSVForPatient(file, patientId) {
     }
   };
   reader.readAsText(file);
+}
+
+function routineAlreadyInEpisode(candidate, episode) {
+  const dayKey = days => [...(days || [])].sort().join('|');
+  return episode.routines.some(id => {
+    const saved = routines.find(r => r.id === id);
+    return saved && normalizeStr(saved.nombre) === normalizeStr(candidate.nombre)
+      && dayKey(saved.dias) === dayKey(candidate.dias);
+  });
+}
+
+function previewCSVImport(patientId, routinesToImport, targetEpisode) {
+  const dialog = document.getElementById('csv-preview');
+  const form = dialog.querySelector('form');
+  const patient = patients.find(p => p.id === patientId);
+  dialog.querySelector('[data-destination]').textContent =
+    `${patient.nombre} ${patient.apellido} · ${targetEpisode.label || 'Episodio seleccionado'}`;
+  dialog.querySelector('[data-rows]').innerHTML = routinesToImport.map((routine, index) => {
+    const duplicate = routineAlreadyInEpisode(routine, targetEpisode);
+    return `<details style="margin:8px 0">
+      <summary><label><input type="checkbox" name="routine" value="${index}" ${duplicate ? '' : 'checked'}>
+        ${routineText(routine.nombre)} · ${routine.exercises.length} ejercicios${duplicate ? ' · Ya existe una rutina con este nombre y día' : ''}
+      </label></summary>
+      <ul>${routine.exercises.map(exercise => {
+        const video = /^https:\/\/(?:www\.youtube\.com\/embed\/|youtu\.be\/)[A-Za-z0-9_-]{11}$/.test(exercise.yt)
+          ? ` · <a href="${routineText(exercise.yt.replace('https://www.youtube.com/embed/', 'https://youtu.be/'))}" target="_blank" rel="noopener noreferrer">YouTube</a>` : '';
+        return `<li>${routineText(exercise.name)} · ${routineText(exercise.series)} × ${routineText(exercise.reps)}${video}</li>`;
+      }).join('')}</ul>
+    </details>`;
+  }).join('');
+  form.onsubmit = event => {
+    event.preventDefault();
+    const selected = new FormData(form).getAll('routine').map(index => routinesToImport[Number(index)]);
+    if (!selected.length) { toast('Marcá al menos una rutina para importar'); return; }
+    dialog.close();
+    askKine({ type: 'csv-import', patientId, routinesToImport: selected, targetEpisode });
+  };
+  dialog.showModal();
+}
+
+function openMoveRoutine(patientId, routineId) {
+  const patient = patients.find(p => p.id === patientId);
+  const source = patient?.episodios?.find(ep => ep.routines.includes(routineId));
+  const routine = routines.find(r => r.id === routineId && r.custom);
+  if (!source || !routine) return;
+
+  const dialog = document.getElementById('move-routine');
+  const form = dialog.querySelector('form');
+  const select = form.elements.destination;
+  const button = form.querySelector('[type="submit"]');
+  const cancel = form.querySelector('[type="button"]');
+  dialog.querySelector('[data-routine]').textContent = routine.nombre;
+  const destinations = patient.episodios.filter(ep => ep !== source && ep.activo !== false);
+  select.replaceChildren(...destinations.map((ep, index) =>
+    new Option(ep.label || `Episodio ${patient.episodios.indexOf(ep) + 1}`, String(index))));
+  button.disabled = !destinations.length;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const destination = destinations[Number(select.value)];
+    const destinationIndex = patient.episodios.indexOf(destination);
+    if (destinationIndex < 0 || destination.activo === false) { toast('El episodio ya no está disponible'); return; }
+    button.disabled = cancel.disabled = true;
+    try {
+      const episodeId = await dbEnsureEpisodeById(patientId, destinationIndex);
+      if (!episodeId) throw new Error('No se pudo identificar el episodio de destino');
+      const { data, error } = await sb.from('patient_routines').update({ episode_id: episodeId })
+        .eq('id', routineId).eq('patient_id', patientId).select('id,episode_id').single();
+      if (error || !data) throw new Error(error?.message || 'La rutina no se actualizó');
+      const kine = source.routineKine?.[routineId] ?? routine.kine;
+      patient.episodios.forEach(ep => {
+        ep.routines = ep.routines.filter(id => id !== routineId);
+        if (ep.routineKine) delete ep.routineKine[routineId];
+      });
+      destination.routines.push(routineId);
+      (destination.routineKine ||= {})[routineId] = kine;
+      routine.episode_id = data.episode_id;
+      dialog.close();
+      renderPatients();
+      renderPinnedPanel();
+      openDetail(patientId, destinationIndex);
+      toast('Rutina movida');
+    } catch (error) {
+      toast('No se pudo mover la rutina: ' + error.message);
+    } finally {
+      button.disabled = cancel.disabled = false;
+    }
+  };
+  dialog.showModal();
 }
 
 async function finishCSVImport(patientId, routinesToImport, targetEpisode, kine) {
@@ -6692,7 +6815,8 @@ async function forceSync() {
   }
   if (headerBtn) headerBtn.disabled = false;
   if (headerIcon) headerIcon.classList.remove('icon-spin');
-  if (trashRes.error) toast('⚠️ No se pudo sincronizar la papelera: '+trashRes.error.message, 5000);
+  const failed = [ptsRes, epsRes, prsRes, trashRes].find(result => result.error);
+  if (failed) toast('Sincronización incompleta: ' + failed.error.message, 5000);
   else toast(`Sincronización completa ✓${savedCount ? ` · ${savedCount} elemento${savedCount>1?'s':''} guardado${savedCount>1?'s':''}` : ''}`);
 }
 
@@ -6782,6 +6906,8 @@ async function dbSaveRoutine(routine, patientId, episodeId) {
       console.error('Insert routine:', error);
     }
   }
+  routine.episode_id = epId;
+  routine.patient_id = patientId;
   return epId;
 }
 
@@ -6923,29 +7049,39 @@ window.unassignRoutine = async function(pid, rid) {
 };
 
 window.saveCustomRoutine = async function() {
+  const button = document.getElementById('crt-save-button');
+  if (button.disabled) return;
+  const nombre = document.getElementById('crt-nombre').value.trim();
+  if (!nombre) { shake('crt-nombre'); return; }
+  button.disabled = true;
   try {
-    const nombre = document.getElementById('crt-nombre').value.trim();
-    if (!nombre) { shake('crt-nombre'); return; }
-    const dias = [...document.querySelectorAll('#crt-days .day-chip.on')].map(d=>d.dataset.d);
-    const exercises = collectCustomRoutineExercises();
-    const newR = {id:null,nombre,nivel:document.getElementById('crt-nivel').value,
-      duracion:parseInt(document.getElementById('crt-duracion').value)||40,dias,exercises,custom:true,kine:selectedKine};
+    const { patientId, episode, kine } = customRoutineDestination || {};
+    const patient = patients.find(p => p.id === patientId);
+    const index = patient?.episodios?.findIndex(ep => ep === episode || (episode?.id && ep.id === episode.id)) ?? -1;
+    const target = patient?.episodios?.[index];
+    if (!target || target.activo === false) throw new Error('El episodio seleccionado ya no está activo');
+    const episodeId = await dbEnsureEpisodeById(patientId, index);
+    if (!episodeId) throw new Error('No se pudo identificar el episodio seleccionado');
+    const dias = [...document.querySelectorAll('#crt-days .day-chip.on')].map(day => day.dataset.d);
+    const newR = {
+      id: null, nombre, nivel: document.getElementById('crt-nivel').value,
+      duracion: parseInt(document.getElementById('crt-duracion').value, 10) || 40,
+      dias, exercises: collectCustomRoutineExercises(), custom: true, kine,
+    };
+    await dbSaveRoutine(newR, patientId, episodeId);
     routines.push(newR);
-    const pt = patients.find(p=>p.id===currentDetailId);
-    migratePatientEpisodes(pt);
-    const _epIdx = (typeof currentEpisodeIdx==='number'&&pt.episodios[currentEpisodeIdx])?currentEpisodeIdx:pt.episodios.length-1;
-    closeModal('custom-routine'); customRoutineExercises=[];
-    toast('Guardando rutina...');
-    await dbSaveRoutine(newR, currentDetailId);
-    if (!pt.episodios[_epIdx].routines.includes(newR.id)) pt.episodios[_epIdx].routines.push(newR.id);
-    if (!pt.episodios[_epIdx].routineKine) pt.episodios[_epIdx].routineKine={};
-    pt.episodios[_epIdx].routineKine[newR.id] = selectedKine;
+    target.routines.push(newR.id);
+    (target.routineKine ||= {})[newR.id] = kine;
+    customRoutineDestination = null;
+    customRoutineExercises = [];
+    closeModal('custom-routine');
     renderPatients();
-    setTimeout(() => openDetail(currentDetailId), 100);
+    openDetail(patientId, index);
     toast('Rutina asignada ✓');
-  } catch(err) {
-    console.error('Error guardando rutina personalizada:', err);
-    toast('⚠️ Error al guardar rutina: ' + err.message);
+  } catch (error) {
+    toast('No se pudo guardar la rutina: ' + error.message);
+  } finally {
+    button.disabled = false;
   }
 };
 
