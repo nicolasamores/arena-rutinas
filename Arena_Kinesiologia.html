@@ -1238,6 +1238,19 @@ nav { display: flex; flex-direction: column; gap: 3px; }
  </form>
 </dialog>
 
+<dialog id="duplicate-week" class="modal" style="width:min(450px,calc(100% - 32px));max-height:85vh;overflow:auto">
+ <form>
+  <div class="modal-title">Duplicar semana</div>
+  <p data-source></p>
+  <label class="form-label" for="duplicate-week-name">Nombre del nuevo episodio</label>
+  <input id="duplicate-week-name" name="episodeName" class="form-input" maxlength="120" required>
+  <div class="modal-footer">
+   <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">Cancelar</button>
+   <button type="submit" class="btn btn-primary">Duplicar</button>
+  </div>
+ </form>
+</dialog>
+
 <!-- KINESIÓLOGO SELECTOR -->
 <div class="overlay" id="modal-kine-select" style="z-index:300">
   <div class="modal" style="width:400px">
@@ -1895,6 +1908,7 @@ document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' añ
         ${ep.fecha ? ' · ' + ep.fecha : ''}
       </div>
       <button class="btn btn-ghost btn-xs" onclick="editEpisodioMeta(${p.id},${currentEpisodeIdx})">Editar episodio</button>
+      ${ep.routines?.length ? `<button class="btn btn-secondary btn-xs" onclick="openDuplicateWeek(${p.id},${currentEpisodeIdx})">Duplicar semana</button>` : ''}
       <button class="btn btn-ghost btn-xs" onclick="setEpisodeArchived(${p.id},${currentEpisodeIdx},true,this)">Archivar episodio</button>
       ${p.episodios.length > 1 ? `<button class="btn btn-danger btn-xs" onclick="deleteEpisodio(${p.id},${currentEpisodeIdx})">Eliminar</button>` : ''}
     </div>` : ''}`;
@@ -1928,6 +1942,91 @@ document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' añ
   if (ep && typeof loadAndRenderAdjuntos === 'function') loadAndRenderAdjuntos(p.id);
   if (ep && typeof loadAndRenderHistorial === 'function') loadAndRenderHistorial(p.id, ep.id);
   openModal('patient-detail');
+}
+
+function openDuplicateWeek(patientId, episodeIndex) {
+  const patient = patients.find(p => p.id === patientId);
+  const source = patient?.episodios?.[episodeIndex];
+  if (!source || source.activo === false) return;
+  const originals = (source.routines || []).map(id => routines.find(routine => routine.id === id)).filter(Boolean);
+  if (!originals.length) { toast('El episodio no tiene rutinas para copiar'); return; }
+
+  const dialog = document.getElementById('duplicate-week');
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const cancel = form.querySelector('[type="button"]');
+  const sourceName = source.label || `Episodio ${episodeIndex + 1}`;
+  const week = sourceName.match(/^Semana (\d+)$/i);
+  const usedNames = new Set(patient.episodios.map(ep => normalizeStr(ep.label || '')));
+  let number = week ? Number(week[1]) + 1 : 1;
+  let suggestion = week ? `Semana ${number}` : `${sourceName} · copia`;
+  while (usedNames.has(normalizeStr(suggestion))) {
+    number++;
+    suggestion = week ? `Semana ${number}` : `${sourceName} · copia ${number}`;
+  }
+  form.elements.episodeName.value = suggestion;
+  const status = dialog.querySelector('[data-source]');
+  status.textContent = `${sourceName} · ${originals.length} rutinas para copiar`;
+  let destination = null;
+
+  dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const label = form.elements.episodeName.value.trim();
+    if (!label) return;
+    if (!destination && patient.episodios.some(ep => normalizeStr(ep.label || '') === normalizeStr(label))) {
+      status.textContent = 'Ya existe un episodio con ese nombre. Elegí otro nombre.';
+      return;
+    }
+
+    submit.disabled = cancel.disabled = true;
+    status.textContent = 'Guardando semana…';
+    try {
+      if (!destination) {
+        const fecha = new Date().toLocaleDateString('es-AR');
+        const { data, error } = await sb.from('episodes').insert({
+          patient_id: patientId, diagnosis_id: source.diagId || null, label, fecha, notas: '', activo: true,
+        }).select('id').single();
+        if (error || !data) throw new Error(error?.message || 'Supabase no devolvió el episodio');
+        destination = { id: data.id, label, fecha, activo: true,
+          diagId: source.diagId || null, notas: '', routines: [], routineKine: {} };
+        patient.episodios.push(destination);
+        form.elements.episodeName.disabled = true;
+      }
+
+      const copies = originals.map(routine => ({
+        patient_id: patientId, episode_id: destination.id, nombre: routine.nombre,
+        duracion: routine.duracion || 45, dias: routine.dias || [],
+        exercises: routine.exercises || [], custom: true,
+        categoria: routine.categoria || null, criterio: routine.criterio || null,
+      }));
+      const { data, error } = await sb.from('patient_routines').insert(copies).select('*');
+      if (error || data?.length !== copies.length) throw new Error(error?.message || 'No se confirmaron todas las copias');
+
+      for (const row of data) {
+        routines.push({ ...row, nivel: 'Principiante', kine: null });
+        destination.routines.push(row.id);
+      }
+      dialog.close();
+      renderPatients();
+      renderPinnedPanel();
+      openDetail(patientId, patient.episodios.indexOf(destination));
+      toast(`Semana duplicada · ${data.length} rutinas`);
+    } catch (error) {
+      status.textContent = destination
+        ? `Se creó «${destination.label}», pero no se confirmó la copia de rutinas. Cerrá este cuadro y sincronizá para comprobar qué quedó guardado. ${error.message}`
+        : 'No se pudo crear la semana: ' + error.message;
+      renderPatients();
+      if (destination && currentDetailId === patientId) openDetail(patientId, episodeIndex);
+    } finally {
+      submit.disabled = Boolean(destination);
+      cancel.disabled = false;
+    }
+  };
+  form.elements.episodeName.disabled = false;
+  submit.disabled = cancel.disabled = false;
+  dialog.showModal();
 }
 
 async function setEpisodeArchived(patientId, episodeIndex, archived, button) {
