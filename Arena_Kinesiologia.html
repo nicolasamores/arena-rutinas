@@ -956,6 +956,7 @@ nav { display: flex; flex-direction: column; gap: 3px; }
  <div class="stat-box"><div class="stat-num" id="det-s2"></div><div class="stat-lbl">Edad</div></div>
  <div class="stat-box"><div class="stat-num" id="det-s3" style="font-size:13px;padding-top:6px"></div><div class="stat-lbl">Diagnóstico</div></div>
  </div>
+ <div id="det-episode-actions">
  <button class="btn btn-primary" style="width:100%;justify-content:center;gap:8px;margin-bottom:16px" onclick="openModoConsulta(currentDetailId)">
    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>
    Modo consulta
@@ -982,7 +983,9 @@ nav { display: flex; flex-direction: column; gap: 3px; }
      </button>
    </div>
  </div>
+ </div>
  <div id="det-routines"></div>
+ <div id="det-episode-pdf">
  <div class="sec-label" style="margin-top:16px">PDF</div>
  <p style="font-size:12px;color:var(--muted);margin-bottom:10px">Generá un PDF con las rutinas del episodio activo (el que tenés seleccionado arriba) para entregar o imprimir:</p>
  <button class="btn btn-primary" style="width:100%;justify-content:center;gap:10px" onclick="generatePDF(currentDetailId)" id="pdf-btn">
@@ -990,6 +993,7 @@ nav { display: flex; flex-direction: column; gap: 3px; }
  Generar PDF
  </button>
  <div id="det-notes" style="margin-top:14px"></div>
+ </div>
  <div class="modal-footer" style="padding-top:14px;margin-top:14px">
  <button class="btn btn-secondary btn-sm" onclick="editPatient(currentDetailId)">Editar</button>
  <button class="btn btn-danger btn-sm" onclick="deletePatient(currentDetailId)">Eliminar paciente</button>
@@ -1761,7 +1765,7 @@ function renderPatients(filter = '') {
  const init = p.nombre[0] + p.apellido[0];
  const diag = diagnoses.find(d => d.id === p.diagId);
  migratePatientEpisodes(p);
- const nr = p.episodios.reduce((acc,e)=>acc+(e.routines||[]).length,0);
+ const nr = p.episodios.reduce((acc,e)=>acc+(e.activo === false ? 0 : (e.routines||[]).length),0);
  const isOpen = expandedPatientIds.has(p.id);
  return `<div class="patient-row ${isOpen?'expanded':''}" onclick="togglePatientRow(${p.id})">
  <div class="p-row-summary">
@@ -1806,8 +1810,15 @@ function migratePatientEpisodes(p) {
 
 function getActiveEpisodio(p) {
   migratePatientEpisodes(p);
-  const idx = (typeof currentEpisodeIdx === 'number' && p.episodios[currentEpisodeIdx]) ? currentEpisodeIdx : p.episodios.length - 1;
+  const selected = p.id === currentDetailId ? currentEpisodeIdx : null;
+  const idx = activeEpisodeIndex(p, selected);
   return { ep: p.episodios[idx], idx };
+}
+
+function activeEpisodeIndex(patient, preferredIndex) {
+  const episodes = patient.episodios;
+  if (episodes[preferredIndex] && episodes[preferredIndex].activo !== false) return preferredIndex;
+  return episodes.findLastIndex(episode => episode.activo !== false);
 }
 
 let currentEpisodeIdx = null;
@@ -1817,40 +1828,52 @@ function openDetail(id, epIdx) {
   migratePatientEpisodes(p);
   currentDetailId = id;
   currentDetailPatient = p;
-  currentEpisodeIdx = (typeof epIdx === 'number') ? epIdx : p.episodios.length - 1;
+  currentEpisodeIdx = activeEpisodeIndex(p, epIdx);
   const ep = p.episodios[currentEpisodeIdx];
+  document.getElementById('det-episode-actions').hidden = !ep;
+  document.getElementById('det-episode-pdf').hidden = !ep;
+  const archived = p.episodios.map((episode, index) => ({ episode, index }))
+    .filter(({ episode }) => episode.activo === false);
 
   const init = p.nombre[0] + p.apellido[0];
-  const diag = diagnoses.find(d => d.id === ep.diagId);
+  const diag = diagnoses.find(d => d.id === ep?.diagId);
   document.getElementById('det-av').textContent = init;
   document.getElementById('det-name').textContent = p.nombre + ' ' + p.apellido;
   const _edad = p.fechaNac ? calcAge(p.fechaNac) : p.edad;
 document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' años' : '—'}${p.fechaNac ? ' · Nac. '+new Date(p.fechaNac).toLocaleDateString("es-AR") : ''}${p.dni ? ' · DNI '+p.dni : ''}`;
-  document.getElementById('det-s1').textContent = ep.routines.length;
+  document.getElementById('det-s1').textContent = ep?.routines?.length || 0;
   document.getElementById('det-s2').textContent = p.fechaNac ? calcAge(p.fechaNac) : (p.edad || '—');
   document.getElementById('det-s3').textContent = diag ? diag.nombre.split(' ').slice(0,2).join(' ') : '—';
 
   // Episode tabs
   const tabsHtml = `
     <div style="display:flex;align-items:center;gap:6px;margin-bottom:14px;flex-wrap:wrap">
-      ${p.episodios.map((e,i) => `
-        <button onclick="openDetail(${p.id},${i})" style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:500;border:1px solid ${i===currentEpisodeIdx?'var(--accent)':'var(--border)'};background:${i===currentEpisodeIdx?'var(--accent)':'var(--surface)'};color:${i===currentEpisodeIdx?'#fff':'var(--muted)'};cursor:pointer;transition:all 0.12s">${e.label||'Ep. '+(i+1)}</button>
+      ${p.episodios.map((e,i) => e.activo === false ? '' : `
+        <button onclick="openDetail(${p.id},${i})" style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:500;border:1px solid ${i===currentEpisodeIdx?'var(--accent)':'var(--border)'};background:${i===currentEpisodeIdx?'var(--accent)':'var(--surface)'};color:${i===currentEpisodeIdx?'#fff':'var(--muted)'};cursor:pointer;transition:all 0.12s">${escHtml(e.label || 'Ep. '+(i+1))}</button>
       `).join('')}
       <button onclick="addEpisodio(${p.id})" style="padding:4px 10px;border-radius:20px;font-size:12px;border:1px dashed var(--border);background:none;color:var(--muted);cursor:pointer;display:flex;align-items:center;gap:4px">
         <svg width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Nuevo episodio
       </button>
     </div>
-    <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    ${archived.length ? `<details style="margin-bottom:12px">
+      <summary style="cursor:pointer">Episodios archivados (${archived.length})</summary>
+      ${archived.map(({ episode, index }) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0">
+        <span>${escHtml(episode.label || 'Episodio ' + (index + 1))}${episode.fecha ? ' · ' + escHtml(episode.fecha) : ''}</span>
+        <button class="btn btn-secondary btn-xs" onclick="setEpisodeArchived(${p.id},${index},false,this)">Reactivar</button>
+      </div>`).join('')}
+    </details>` : ''}
+    ${ep ? `<div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <div style="font-size:12px;color:var(--muted);flex:1">
         <strong style="color:var(--text)">${diag ? diag.nombre : 'Sin diagnóstico'}</strong>
         ${ep.fecha ? ' · ' + ep.fecha : ''}
       </div>
       <button class="btn btn-ghost btn-xs" onclick="editEpisodioMeta(${p.id},${currentEpisodeIdx})">Editar episodio</button>
+      <button class="btn btn-ghost btn-xs" onclick="setEpisodeArchived(${p.id},${currentEpisodeIdx},true,this)">Archivar episodio</button>
       ${p.episodios.length > 1 ? `<button class="btn btn-danger btn-xs" onclick="deleteEpisodio(${p.id},${currentEpisodeIdx})">Eliminar</button>` : ''}
-    </div>`;
+    </div>` : ''}`;
 
   // Routines for this episode
-  const pRoutines = (ep.routines||[]).map(rid => routines.find(r => r.id === rid && r.custom) || routines.find(r => r.id === rid)).filter(Boolean);
+  const pRoutines = (ep?.routines||[]).map(rid => routines.find(r => r.id === rid && r.custom) || routines.find(r => r.id === rid)).filter(Boolean);
   document.getElementById('det-routines').innerHTML = tabsHtml + (pRoutines.length
   ? pRoutines.map(r => `<div class="routine-card" style="margin-bottom:8px;cursor:default">
   <div class="r-icon" style="font-size:11px;font-weight:700;letter-spacing:-0.5px">${r.nombre.slice(0,2).toUpperCase()}</div>
@@ -1870,13 +1893,40 @@ document.getElementById('det-meta').textContent = `${_edad != null ? _edad+' añ
     <button class="btn btn-danger btn-sm" onclick="unassignRoutine(${p.id},${r.id})">Quitar</button>
   </div>
   </div>`).join('')
-  : `<div class="empty" style="padding:16px"><p>Sin rutinas asignadas en este episodio</p></div>`);
+  : `<div class="empty" style="padding:16px"><p>${ep ? 'Sin rutinas asignadas en este episodio' : 'Sin episodios activos'}</p></div>`);
 
-  document.getElementById('det-notes').innerHTML = ep.notas
+  document.getElementById('det-notes').innerHTML = ep?.notas
   ? `<div class="sec-label">Notas del episodio</div><div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 13px;font-size:13px;color:var(--muted)">${ep.notas}</div>` : '';
-  if (typeof loadAndRenderAdjuntos === 'function') loadAndRenderAdjuntos(p.id);
-  if (typeof loadAndRenderHistorial === 'function') loadAndRenderHistorial(p.id, ep.id);
+  if (ep && typeof loadAndRenderAdjuntos === 'function') loadAndRenderAdjuntos(p.id);
+  if (ep && typeof loadAndRenderHistorial === 'function') loadAndRenderHistorial(p.id, ep.id);
   openModal('patient-detail');
+}
+
+async function setEpisodeArchived(patientId, episodeIndex, archived, button) {
+  const patient = patients.find(p => p.id === patientId);
+  const episode = patient?.episodios?.[episodeIndex];
+  if (!episode) return;
+  button.disabled = true;
+  try {
+    const episodeId = await dbEnsureEpisodeById(patientId, episodeIndex);
+    if (!episodeId) throw new Error('No se encontró el episodio en Supabase');
+    const { data, error } = await sb.from('episodes').update({ activo: !archived })
+      .eq('id', episodeId).eq('patient_id', patientId).select('id,activo').single();
+    if (error || !data) throw new Error(error?.message || 'El episodio no se actualizó');
+    const current = patients.find(p => p.id === patientId);
+    const index = current?.episodios?.findIndex(ep => ep.id === episodeId) ?? -1;
+    if (index >= 0) current.episodios[index].activo = data.activo;
+    renderPatients();
+    renderPinnedPanel();
+    if (index >= 0 && currentDetailId === patientId && document.getElementById('modal-patient-detail').classList.contains('open')) {
+      openDetail(patientId, archived ? currentEpisodeIdx : index);
+    }
+    toast(archived ? 'Episodio archivado' : 'Episodio reactivado');
+  } catch (error) {
+    toast('No se pudo actualizar el episodio: ' + error.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function addEpisodio(patientId) {
@@ -5439,13 +5489,17 @@ function selectKine(name) {
   if (type === 'assign-preset')  { _doAssignPreset(patientId); }
   if (type === 'custom')         { _doOpenCustomRoutine(); }
   if (type === 'bank-assign')    { _doConfirmBankAssign(); }
-  if (type === 'csv-import')     { finishCSVImport(patientId, pendingKineAction.routinesToImport); }
+  if (type === 'csv-import') {
+    const { routinesToImport, targetEpisode } = pendingKineAction;
+    pendingKineAction = null;
+    finishCSVImport(patientId, routinesToImport, targetEpisode, name);
+  }
 }
 
 function cancelKineSelect() {
   closeModal('kine-select');
   // Re-open patient detail if came from there
-  if (pendingKineAction && currentDetailId) openDetail(currentDetailId);
+  if (pendingKineAction && currentDetailId) openDetail(currentDetailId, currentEpisodeIdx);
   pendingKineAction = null;
 }
 
@@ -6270,9 +6324,9 @@ function renderPinnedPanel() {
     if (!p) return '';
     migratePatientEpisodes(p);
     const init = p.nombre[0] + p.apellido[0];
-    const ep   = p.episodios[p.episodios.length - 1];
-    const diag = diagnoses.find(d => d.id === ep.diagId);
-    const ruts = (ep.routines || []).map(rid => routines.find(r => r.id === rid && r.custom) || routines.find(r => r.id === rid)).filter(Boolean);
+    const ep   = p.episodios[activeEpisodeIndex(p)];
+    const diag = diagnoses.find(d => d.id === ep?.diagId);
+    const ruts = (ep?.routines || []).map(rid => routines.find(r => r.id === rid && r.custom) || routines.find(r => r.id === rid)).filter(Boolean);
 
     return `<div class="pinned-item">
       <div class="pinned-avatar">${init}</div>
@@ -6353,6 +6407,10 @@ async function testConnection() {
 
 async function importRoutineCSVForPatient(file, patientId) {
   if (!file || !patientId) return;
+  const patient = patients.find(p => p.id === patientId);
+  if (!patient) return;
+  const { ep: targetEpisode } = getActiveEpisodio(patient);
+  if (!targetEpisode) { toast('Seleccioná un episodio activo para importar'); return; }
   const reader = new FileReader();
   reader.onload = async e => {
     try {
@@ -6454,7 +6512,7 @@ async function importRoutineCSVForPatient(file, patientId) {
 
       if (notFound.length) toast(`⚠️ IDs no encontrados en el banco: ${notFound.join(', ')}`);
 
-      pendingKineAction = { type: 'csv-import', patientId, routinesToImport };
+      pendingKineAction = { type: 'csv-import', patientId, routinesToImport, targetEpisode };
       selectedKine = null;
       openModal('kine-select');
 
@@ -6466,30 +6524,38 @@ async function importRoutineCSVForPatient(file, patientId) {
   reader.readAsText(file);
 }
 
-async function finishCSVImport(patientId, routinesToImport) {
+async function finishCSVImport(patientId, routinesToImport, targetEpisode, kine) {
+  let savedCount = 0;
   try {
     const pt = patients.find(p => p.id === patientId);
-    migratePatientEpisodes(pt);
-    const _epIdx = pt.episodios.length - 1;
+    const episodeIndex = pt?.episodios?.findIndex(ep => ep === targetEpisode || (targetEpisode?.id && ep.id === targetEpisode.id)) ?? -1;
+    if (episodeIndex < 0) throw new Error('El episodio seleccionado ya no está disponible');
+    const episode = pt.episodios[episodeIndex];
+    if (episode.activo === false) throw new Error('Reactivá el episodio antes de importar');
+    const episodeId = await dbEnsureEpisodeById(patientId, episodeIndex);
+    if (!episodeId) throw new Error('No se pudo guardar el episodio seleccionado');
     toast(`Guardando ${routinesToImport.length} rutina${routinesToImport.length > 1 ? 's' : ''}...`);
     for (const rData of routinesToImport) {
       const newR = {
         id: null, nombre: rData.nombre, nivel: 'Principiante',
         duracion: 45, dias: rData.dias || [], exercises: rData.exercises,
-        custom: true, kine: selectedKine,
+        custom: true, kine,
       };
+      await dbSaveRoutine(newR, patientId, episodeId);
       routines.push(newR);
-      await dbSaveRoutine(newR, patientId);
-      if (!pt.episodios[_epIdx].routines.includes(newR.id)) pt.episodios[_epIdx].routines.push(newR.id);
-      if (!pt.episodios[_epIdx].routineKine) pt.episodios[_epIdx].routineKine = {};
-      pt.episodios[_epIdx].routineKine[newR.id] = selectedKine;
+      episode.routines.push(newR.id);
+      (episode.routineKine ||= {})[newR.id] = kine;
+      savedCount++;
     }
     renderPatients();
-    setTimeout(() => openDetail(patientId), 100);
+    const currentPatient = patients.find(p => p.id === patientId);
+    const currentIndex = currentPatient?.episodios?.findIndex(ep => ep.id === episodeId) ?? -1;
+    if (currentDetailId === patientId && currentIndex >= 0) openDetail(patientId, currentIndex);
     const totalEx = routinesToImport.reduce((acc, r) => acc + r.exercises.length, 0);
     toast(`✓ ${routinesToImport.length} rutina${routinesToImport.length > 1 ? 's' : ''} importada${routinesToImport.length > 1 ? 's' : ''} · ${totalEx} ejercicios`);
   } catch(err) {
-    toast('Error al guardar rutinas: ' + err.message);
+    if (savedCount) renderPatients();
+    toast((savedCount ? `Se guardaron ${savedCount} de ${routinesToImport.length} rutinas. ` : '') + 'Error al guardar: ' + err.message);
     console.error(err);
   }
 }
@@ -6589,8 +6655,10 @@ async function forceSync() {
   if (epsRes.data) {
     epsRes.data.forEach(ep => {
       const pt = patients.find(p => p.id === ep.patient_id);
-      if (pt && !pt.episodios.find(e => e.id === ep.id)) {
-        pt.episodios.push({id:ep.id, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
+      const existing = pt?.episodios.find(e => e.id === ep.id);
+      if (existing) existing.activo = ep.activo !== false;
+      if (pt && !existing) {
+        pt.episodios.push({id:ep.id, activo:ep.activo !== false, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
       }
     });
   }
@@ -6693,8 +6761,8 @@ async function dbSavePatient(p) {
   }
 }
 
-async function dbSaveRoutine(routine, patientId) {
-  const epId = await dbEnsureEpisode(patientId);
+async function dbSaveRoutine(routine, patientId, episodeId) {
+  const epId = episodeId ?? await dbEnsureEpisode(patientId);
   const payload = {
     patient_id: patientId, episode_id: epId,
     nombre: routine.nombre, duracion: routine.duracion||45,
@@ -6706,7 +6774,10 @@ async function dbSaveRoutine(routine, patientId) {
   } else {
     const { data, error } = await sb.from('patient_routines').insert(payload).select().single();
     if (data) { routine.id = data.id; routine.share_code = data.share_code; }
-    if (error) console.error('Insert routine:', error);
+    if (error || !data) {
+      if (episodeId != null) throw new Error(error?.message || 'Supabase no devolvió la rutina');
+      console.error('Insert routine:', error);
+    }
   }
   return epId;
 }
@@ -6736,7 +6807,7 @@ async function dbLoad() {
   if (epsRes.data) {
     epsRes.data.forEach(ep => {
       const pt = patients.find(p => p.id === ep.patient_id);
-      if (pt) pt.episodios.push({id:ep.id, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
+      if (pt) pt.episodios.push({id:ep.id, activo:ep.activo !== false, label:ep.label||'', fecha:ep.fecha||'', diagId:ep.diagnosis_id, notas:ep.notas||'', routines:[], routineKine:{}});
     });
   }
 
