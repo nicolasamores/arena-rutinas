@@ -1124,6 +1124,7 @@ nav { display: flex; flex-direction: column; gap: 3px; }
      <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
      Agregar desde banco de ejercicios
    </button>
+   <button type="button" class="btn btn-ghost btn-sm" onclick="openManualRoutineExercise('custom')">+ Agregar ejercicio manual</button>
    <div class="modal-footer">
      <button class="btn btn-secondary" onclick="closeModal('custom-routine')">Cancelar</button>
      <button class="btn btn-primary" onclick="saveCustomRoutine()">Asignar al paciente</button>
@@ -1175,12 +1176,36 @@ nav { display: flex; flex-direction: column; gap: 3px; }
      <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
      Agregar ejercicio del banco
    </button>
+   <button type="button" class="btn btn-ghost btn-sm" onclick="openManualRoutineExercise('edit-routine')">+ Agregar ejercicio manual</button>
    <div class="modal-footer">
      <button class="btn btn-secondary" onclick="cancelEditRoutine()">Cancelar</button>
      <button class="btn btn-primary" onclick="saveEditedRoutine()">Guardar cambios</button>
    </div>
  </div>
 </div>
+
+
+<dialog id="manual-routine-exercise" class="modal" style="width:min(460px,calc(100% - 32px));max-height:90vh;overflow:auto">
+  <form id="manual-routine-exercise-form" onsubmit="addManualRoutineExercise(event)">
+    <div class="modal-title">Agregar ejercicio manual</div>
+    <div class="form-group">
+      <label class="form-label" for="manual-ex-name">Nombre</label>
+      <input class="form-input" id="manual-ex-name" name="nombre" maxlength="160" required autofocus>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="manual-ex-desc">Indicaciones (opcional)</label>
+      <textarea class="form-input" id="manual-ex-desc" name="descripcion" maxlength="1000"></textarea>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="manual-ex-video">Link de YouTube (opcional)</label>
+      <input class="form-input" id="manual-ex-video" name="video" type="url">
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" onclick="this.closest('dialog').close()">Cancelar</button>
+      <button type="submit" class="btn btn-primary">Agregar a la rutina</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- KINESIÓLOGO SELECTOR -->
 <div class="overlay" id="modal-kine-select" style="z-index:300">
@@ -2229,9 +2254,9 @@ function selectRoutine(id) {
      return r.exercises.map(ex => `
        <div class="ex-item">
          <div class="ex-info">
-           <div class="ex-name">${ex.name}</div>
+           <div class="ex-name">${routineText(ex.name)}</div>
            <div class="ex-sets">${ex.series} series × ${ex.reps} reps · ${ex.descanso}s descanso${ex.rpe ? ' · '+ex.rpe : ''}</div>
-           ${ex.desc ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">'+ex.desc+'</div>' : ''}
+           ${ex.desc ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">'+routineText(ex.desc)+'</div>' : ''}
            ${ex.notas ? '<div style="font-size:11px;color:var(--accent);margin-top:3px;font-style:italic">📝 '+ex.notas+'</div>' : ''}
          </div>
          ${ex.yt ? '<a class="ex-yt" href="'+ex.yt.replace('embed/','watch?v=')+'" target="_blank">▶ YouTube</a>' : ''}
@@ -2245,9 +2270,9 @@ function selectRoutine(id) {
        ${groups[b].map(ex => `
          <div class="ex-item">
            <div class="ex-info">
-             <div class="ex-name">${ex.name}</div>
+             <div class="ex-name">${routineText(ex.name)}</div>
              <div class="ex-sets">${ex.series} series × ${ex.reps} reps · ${ex.descanso}s descanso${ex.rpe ? ' · '+ex.rpe : ''}</div>
-             ${ex.desc ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">'+ex.desc+'</div>' : ''}
+             ${ex.desc ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">'+routineText(ex.desc)+'</div>' : ''}
              ${ex.notas ? '<div style="font-size:11px;color:var(--accent);margin-top:3px;font-style:italic">📝 '+ex.notas+'</div>' : ''}
            </div>
            ${ex.yt ? '<a class="ex-yt" href="'+ex.yt.replace('embed/','watch?v=')+'" target="_blank">▶ YouTube</a>' : ''}
@@ -2267,11 +2292,11 @@ function addExerciseField(ex = null) {
  div.className = 'ex-builder'; div.id = 'exb-'+id;
  div.innerHTML = `
  <div class="ex-builder-head">
- <input class="form-input" style="flex:1" id="exb-name-${id}" placeholder="Nombre del ejercicio" value="${ex ? ex.name : ''}">
+ <input class="form-input" style="flex:1" id="exb-name-${id}" placeholder="Nombre del ejercicio" value="${ex ? routineText(ex.name) : ''}">
  <button onclick="document.getElementById('exb-${id}').remove()" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:18px;padding:0 4px">×</button>
  </div>
  <div class="ex-builder-body">
- <div class="form-group"><label class="form-label">Descripción</label><input class="form-input" id="exb-desc-${id}" placeholder="Instrucción breve" value="${ex ? ex.desc : ''}"></div>
+ <div class="form-group"><label class="form-label">Descripción</label><input class="form-input" id="exb-desc-${id}" placeholder="Instrucción breve" value="${ex ? routineText(ex.desc) : ''}"></div>
  <div class="form-group"><label class="form-label">Series</label><input class="form-input" id="exb-series-${id}" type="number" placeholder="3" value="${ex ? ex.series : ''}"></div>
  <div class="form-group"><label class="form-label">Reps / Tiempo</label><input class="form-input" id="exb-reps-${id}" placeholder="12 ó 30seg" value="${ex ? ex.reps : ''}"></div>
  <div class="form-group"><label class="form-label">Descanso (seg)</label><input class="form-input" id="exb-descanso-${id}" type="number" placeholder="45" value="${ex ? ex.descanso : ''}"></div>
@@ -4904,7 +4929,7 @@ function renderPicker() {
     ${region ? `<div class="picker-group-label">${region}</div>` : ''}
     ${exs.map(e => {
       const added = (pickerTarget === 'custom' ? customRoutineExercises : pickerTarget === 'edit-routine' ? editRoutineExercises.map((ex,i)=>({exId:i, _name:ex.name})) : routineExercises).some(re => {
-        if (pickerTarget === 'edit-routine') return editRoutineExercises.some(ex => ex.name === exerciseBank.find(eb => eb.id === e.id)?.nombre);
+        if (pickerTarget === 'edit-routine') return editRoutineExercises.some(ex => !ex.routineOnly && ex.name === e.nombre);
         return re.exId === e.id;
       });
       const videoURL = pickerVideoURL(e.yt);
@@ -4931,7 +4956,7 @@ function addExFromPicker(exId) {
  } else if (pickerTarget === 'edit-routine') {
    const ex = exerciseBank.find(e => e.id === exId);
    if (!ex) return;
-   if (editRoutineExercises.some(e => e.name === ex.nombre)) return;
+   if (editRoutineExercises.some(e => !e.routineOnly && e.name === ex.nombre)) return;
    editRoutineExercises.push({ name: ex.nombre, desc: ex.desc, yt: ex.yt || '', series: '3', reps: '10', descanso: 45, bloque: Math.max(1, ...editRoutineExercises.map(e => e.bloque||1)) });
    renderEditRoutineExList();
  } else {
@@ -5123,7 +5148,7 @@ function renderAssignPreview(rid) {
         <div style="display:flex;align-items:flex-start;gap:9px;padding:8px 0;border-bottom:1px solid var(--border)">
           <div style="width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;margin-top:1px">${num++}</div>
           <div style="flex:1;min-width:0">
-            <div style="font-size:12px;font-weight:600;color:var(--accent)">${ex.name}${ytUrl ? ` <a href="${ytUrl}" target="_blank" style="color:#ff0000;font-size:10px;text-decoration:none;font-weight:700">▶</a>` : ''}</div>
+            <div style="font-size:12px;font-weight:600;color:var(--accent)">${routineText(ex.name)}${ytUrl ? ` <a href="${ytUrl}" target="_blank" style="color:#ff0000;font-size:10px;text-decoration:none;font-weight:700">▶</a>` : ''}</div>
             <div style="font-size:11px;color:var(--muted);margin-top:1px">${ex.series} · ${ex.reps}${ex.descanso ? ' · ' + ex.descanso + 's' : ''}${ex.rpe ? ' · ' + ex.rpe : ''}</div>
             ${ex.notas ? `<div style="font-size:10px;color:var(--accent);font-style:italic;margin-top:2px">📝 ${ex.notas}</div>` : ''}
           </div>
@@ -5266,7 +5291,7 @@ function renderCustomExList() {
         <div style="height:2px;flex:1;background:${col};border-radius:1px"></div>
       </div>`;
     groups[b].forEach(({ re, i }) => {
-      const e = exerciseBank.find(ex => ex.id === re.exId);
+      const e = re.manual ? { nombre: re.manual.name } : exerciseBank.find(ex => ex.id === re.exId);
       if (!e) return;
       const _isFuerza = e.tipo === 'Fuerza / Resistencia';
       html += `<div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:8px">
@@ -5275,7 +5300,7 @@ function renderCustomExList() {
             <button onclick="moveCustomEx(${i},-1)" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:11px;line-height:1;padding:1px 3px" title="Subir">▲</button>
             <button onclick="moveCustomEx(${i},1)" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:11px;line-height:1;padding:1px 3px" title="Bajar">▼</button>
           </div>
-          <span style="font-weight:500;font-size:13px;flex:1">${e.nombre}</span>
+          <span style="font-weight:500;font-size:13px;flex:1">${routineText(e.nombre)}</span>
           <select style="font-size:11px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);cursor:pointer" onchange="updateCustomEx(${i},'bloque',parseInt(this.value))">
             ${Array.from({length: maxBloque + 1}, (_,k) => k+1).map(bk => `<option value="${bk}" ${(re.bloque||1)==bk?'selected':'%'}>Bloque ${bk}</option>`).join('').replace(/%/g,'')}
           </select>
@@ -5319,14 +5344,58 @@ function updateCustomEx(i, field, val) {
   if (field === 'bloque') renderCustomExList();
 }
 
+
+function routineText(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value ?? '').replace(/[&<>"']/g, char => entities[char]);
+}
+
+function openManualRoutineExercise(target) {
+  const dialog = document.getElementById('manual-routine-exercise');
+  dialog.querySelector('form').reset();
+  dialog.dataset.target = target;
+  dialog.showModal();
+}
+
+function addManualRoutineExercise(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const dialog = form.closest('dialog');
+  const name = form.elements.nombre.value.trim();
+  if (!name) { shake('manual-ex-name'); return; }
+  const url = form.elements.video.value.trim();
+  const yt = normalizeYT(url);
+  if (url && !/^https:\/\/www\.youtube\.com\/embed\/[A-Za-z0-9_-]{11}$/.test(yt)) {
+    toast('Ingresá un enlace válido de YouTube');
+    return;
+  }
+  const exercise = { name, desc: form.elements.descripcion.value.trim(), yt, routineOnly: true };
+  if (dialog.dataset.target === 'custom') {
+    customRoutineExercises.push({ manual: exercise, series: 3, reps: '10', descanso: 45, bloque: getMaxBloque() });
+    renderCustomExList();
+  } else {
+    const bloque = Math.max(1, ...editRoutineExercises.map(ex => ex.bloque || 1));
+    editRoutineExercises.push({ ...exercise, series: 3, reps: '10', descanso: 45, bloque });
+    renderEditRoutineExList();
+  }
+  dialog.close();
+}
+
+function collectCustomRoutineExercises() {
+  return customRoutineExercises.map(row => {
+    const bank = row.manual ? null : exerciseBank.find(ex => ex.id === row.exId);
+    const exercise = row.manual || (bank && { name: bank.nombre, desc: bank.desc, yt: bank.yt, tipo: bank.tipo });
+    if (!exercise) return null;
+    return { ...exercise, series: row.series, reps: row.reps, descanso: row.descanso,
+      rpe: row.rpe || '', notas: row.notas || '', bloque: row.bloque || 1 };
+  }).filter(Boolean);
+}
+
 function saveCustomRoutine() {
   const nombre = document.getElementById('crt-nombre').value.trim();
   if (!nombre) { shake('crt-nombre'); return; }
   const dias = [...document.querySelectorAll('#crt-days .day-chip.on')].map(d => d.dataset.d);
-  const exercises = customRoutineExercises.map(re => {
-    const ex = exerciseBank.find(e => e.id === re.exId);
-    return ex ? { name: ex.nombre, desc: ex.desc, yt: ex.yt, tipo: ex.tipo, series: re.series, reps: re.reps, descanso: re.descanso, rpe: re.rpe || '', notas: re.notas || '', bloque: re.bloque || 1 } : null;
-  }).filter(Boolean);
+  const exercises = collectCustomRoutineExercises();
   const newRoutine = {
     id: nextRId++, nombre,
     nivel: document.getElementById('crt-nivel').value,
@@ -5446,7 +5515,7 @@ function renderEditRoutineExList() {
       </div>`;
 
     groups[b].forEach(({ ex, i }) => {
-      const _ebEx = exerciseBank.find(e => e.nombre === ex.name);
+      const _ebEx = !ex.routineOnly && exerciseBank.find(e => e.nombre === ex.name);
       const _tipo = ex.tipo || (_ebEx ? _ebEx.tipo : '');
       const _isFuerza = _tipo === 'Fuerza / Resistencia';
       const bloqueOptsHtml = Array.from({length: maxBloque + 1}, (_, k) => k + 1)
@@ -5458,7 +5527,7 @@ function renderEditRoutineExList() {
             <button onclick="moveEditRoutineEx(${i},-1)" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:11px;line-height:1;padding:1px 3px" title="Subir">▲</button>
             <button onclick="moveEditRoutineEx(${i},1)" style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:11px;line-height:1;padding:1px 3px" title="Bajar">▼</button>
           </div>
-          <span style="font-weight:600;font-size:13px;flex:1">${ex.name}</span>
+          <span style="font-weight:600;font-size:13px;flex:1">${routineText(ex.name)}</span>
           <select style="font-size:11px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);cursor:pointer" onchange="updateEditEx(${i},'bloque',parseInt(this.value))">
             ${bloqueOptsHtml}
           </select>
@@ -5493,7 +5562,7 @@ function renderEditRoutineExList() {
           </div>
           ${ex.yt ? `<a href="${ex.yt}" target="_blank" class="ex-yt" style="margin-top:18px;flex-shrink:0"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 00-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6a3 3 0 00-2.1 2.1C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 002.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 002.1-2.1C24 15.9 24 12 24 12s0-3.9-.5-5.8zM9.7 15.5V8.5l6.3 3.5-6.3 3.5z"/></svg> Ver</a>` : ''}
         </div>
-        ${ex.desc ? `<div style="padding:0 13px 10px;font-size:11px;color:var(--muted)">${ex.desc}</div>` : ''}
+        ${ex.desc ? `<div style="padding:0 13px 10px;font-size:11px;color:var(--muted)">${routineText(ex.desc)}</div>` : ''}
       </div>`;
     });
     html += '</div>';
@@ -5523,13 +5592,13 @@ function cancelEditRoutine() {
   openDetail(editRoutinePatientId);
 }
 
-function saveEditedRoutine() {
+async function saveEditedRoutine() {
   const id = parseInt(document.getElementById('ert-id').value);
   const nombre = document.getElementById('ert-nombre').value.trim();
   if (!nombre) { shake('ert-nombre'); return; }
   const idx = routines.findIndex(r => r.id === id && r.custom);
   if (idx === -1) return;
-  routines[idx] = {
+  const r = {
     ...routines[idx],
     nombre,
     duracion: parseInt(document.getElementById('ert-duracion').value) || routines[idx].duracion,
@@ -5538,17 +5607,19 @@ function saveEditedRoutine() {
     exercises: JSON.parse(JSON.stringify(editRoutineExercises)),
     custom: true,
   };
-  // Save to Supabase
-  const r = routines[idx];
-  sb.from('patient_routines').update({
+  const { error } = await sb.from('patient_routines').update({
     nombre: r.nombre, duracion: r.duracion, dias: r.dias, exercises: r.exercises,
-  }).eq('id', id).then(({ error }) => {
-    if (error) console.error('Error saving edited routine:', error);
-  });
+  }).eq('id', id);
+  if (error) {
+    console.error('Error saving edited routine:', error);
+    toast('No se pudieron guardar los cambios de la rutina');
+    return;
+  }
+  routines[idx] = r;
 
   // Sync YouTube links back to exercise bank
   r.exercises.forEach(ex => {
-    if (!ex.yt) return;
+    if (ex.routineOnly || !ex.yt) return;
     const bankIdx = exerciseBank.findIndex(e => e.nombre === ex.name);
     if (bankIdx >= 0 && exerciseBank[bankIdx].yt !== ex.yt) {
       exerciseBank[bankIdx].yt = ex.yt;
@@ -5563,7 +5634,7 @@ function saveEditedRoutine() {
   routines.filter(rr => rr.custom).forEach(rr => {
     (rr.exercises||[]).forEach(ex => {
       const b = exerciseBank.find(e => e.nombre === ex.name);
-      if (b?.yt && !b.rehabHero) ex.yt = b.yt;
+      if (!ex.routineOnly && b?.yt && !b.rehabHero) ex.yt = b.yt;
     });
   });
   toast('Rutina actualizada ✓');
@@ -6103,13 +6174,13 @@ function openRoutineDrawer(routineId) {
       html += `<div class="drawer-ex-item">
         <div class="drawer-ex-header">
           <div class="drawer-ex-num">${num++}</div>
-          <span style="font-weight:600;font-size:13px;color:var(--accent);flex:1">${ex.name}</span>
+          <span style="font-weight:600;font-size:13px;color:var(--accent);flex:1">${routineText(ex.name)}</span>
           ${ytUrl ? `<a href="${ytUrl}" target="_blank" style="display:flex;align-items:center;gap:4px;font-size:11px;color:#ff0000;text-decoration:none;background:#fff0f0;border-radius:5px;padding:2px 7px;font-weight:600;flex-shrink:0">
             <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 00-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6a3 3 0 00-2.1 2.1C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 002.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 002.1-2.1C24 15.9 24 12 24 12s0-3.9-.5-5.8zM9.7 15.5V8.5l6.3 3.5-6.3 3.5z"/></svg>
             Video</a>` : ''}
         </div>
         <div class="drawer-ex-body">
-          ${ex.desc ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${ex.desc}</div>` : ''}
+          ${ex.desc ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${routineText(ex.desc)}</div>` : ''}
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <div style="background:var(--accent-light);border-radius:7px;padding:4px 10px;text-align:center;min-width:44px">
               <div style="font-size:13px;font-weight:700;color:var(--accent)">${ex.series}</div>
@@ -6706,7 +6777,7 @@ async function initApp() {
   routines.filter(r=>r.custom).forEach(r => {
     (r.exercises||[]).forEach(ex => {
       const b = exerciseBank.find(e => e.nombre === ex.name);
-      if (b?.yt && !b.rehabHero) ex.yt = b.yt;
+      if (!ex.routineOnly && b?.yt && !b.rehabHero) ex.yt = b.yt;
     });
   });
   renderPatients();
@@ -6764,10 +6835,7 @@ window.saveCustomRoutine = async function() {
     const nombre = document.getElementById('crt-nombre').value.trim();
     if (!nombre) { shake('crt-nombre'); return; }
     const dias = [...document.querySelectorAll('#crt-days .day-chip.on')].map(d=>d.dataset.d);
-    const exercises = customRoutineExercises.map(re=>{
-      const ex = exerciseBank.find(e=>e.id===re.exId);
-      return ex?{name:ex.nombre,desc:ex.desc,yt:ex.yt,tipo:ex.tipo,series:re.series,reps:re.reps,descanso:re.descanso,rpe:re.rpe||'',notas:re.notas||'',bloque:re.bloque||1}:null;
-    }).filter(Boolean);
+    const exercises = collectCustomRoutineExercises();
     const newR = {id:null,nombre,nivel:document.getElementById('crt-nivel').value,
       duracion:parseInt(document.getElementById('crt-duracion').value)||40,dias,exercises,custom:true,kine:selectedKine};
     routines.push(newR);
